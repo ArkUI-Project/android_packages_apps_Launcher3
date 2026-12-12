@@ -41,6 +41,7 @@ final class LauncherUnlockAnimationController extends ILauncherUnlockAnimationCo
     private final SystemUiProxy mSystemUiProxy;
     private final IdentityHashMap<View, Item> mItems = new IdentityHashMap<>();
     private final ArrayList<ClipState> mClips = new ArrayList<>();
+    private final int[] mLocation = new int[2];
     private ValueAnimator mAnimator;
     private float mProgress = 1f;
     private boolean mActive;
@@ -134,8 +135,11 @@ final class LauncherUnlockAnimationController extends ILauncherUnlockAnimationCo
     }
 
     private void applyProgress(float progress) {
-        mProgress = Math.max(0f, Math.min(1f, progress));
-        collectItems();
+        float next = Math.max(0f, Math.min(1f, progress));
+        if (mProgress == next) return;
+        mProgress = next;
+        // prepare() captures the current page. Pre-draw picks up late binds and
+        // page changes at the latest progress, once per frame even during a swipe.
         for (Item item : mItems.values()) item.apply(mProgress);
     }
 
@@ -151,7 +155,7 @@ final class LauncherUnlockAnimationController extends ILauncherUnlockAnimationCo
     private void collectPage(View page) {
         if (!(page instanceof CellLayout cell)) return;
         ViewGroup children = cell.getShortcutsAndWidgets();
-        if (mClips.stream().noneMatch(clip -> clip.group == cell)) {
+        if (!hasClipState(cell)) {
             mClips.add(new ClipState(cell));
             mClips.add(new ClipState(children));
         }
@@ -163,6 +167,13 @@ final class LauncherUnlockAnimationController extends ILauncherUnlockAnimationCo
             mItems.put(view, item);
             item.apply(mProgress);
         }
+    }
+
+    private boolean hasClipState(ViewGroup group) {
+        for (int i = 0; i < mClips.size(); i++) {
+            if (mClips.get(i).group == group) return true;
+        }
+        return false;
     }
 
     private void cancelAnimator() {
@@ -231,12 +242,11 @@ final class LauncherUnlockAnimationController extends ILauncherUnlockAnimationCo
             scaleY = reorderable == null ? target.getScaleY() : scaleX;
             translationX = target.getTranslationX();
             translationY = target.getTranslationY();
-            int[] location = new int[2];
-            target.getLocationOnScreen(location);
+            target.getLocationOnScreen(mLocation);
             float width = Math.max(1, mLauncher.getDragLayer().getWidth());
             float height = Math.max(1, mLauncher.getDragLayer().getHeight());
-            float centerX = location[0] + target.getWidth() / 2f;
-            float centerY = location[1] + target.getHeight() / 2f;
+            float centerX = mLocation[0] + target.getWidth() / 2f;
+            float centerY = mLocation[1] + target.getHeight() / 2f;
             delay = Math.max(0f, Math.min(.24f, centerY / height * .24f));
             // Position is the dominant motion: lower rows travel farther upward, and side
             // columns converge into their own slots. Scale only gives a little depth.
