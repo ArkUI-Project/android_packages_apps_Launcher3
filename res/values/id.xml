@@ -15,6 +15,8 @@
     limitations under the License.
 -->
 <resources>
+    <!-- ArkUI: current floating view responsible for restoring a workspace icon. -->
+    <item type="id" name="floating_icon_owner" />
     <item type="id" name="apps_list_view_work" />
     <item type="id" name="view_type_widgets_space" />
     <item type="id" name="view_type_widgets_list" />

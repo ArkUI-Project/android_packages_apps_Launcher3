@@ -1,5 +1,6 @@
 /*
  * Copyright (C) 2020 The Android Open Source Project
+ * Modified by the ArkUI Project in 2026 for icon return and layout handoff.
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -62,7 +63,6 @@ public class ClipIconView extends View implements ClipPathView {
     private static final Rect sTmpRect = new Rect();
 
     private final int mBlurSizeOutline;
-    private final boolean mIsRtl;
 
     private @Nullable Drawable mForeground;
     private @Nullable Drawable mBackground;
@@ -95,7 +95,6 @@ public class ClipIconView extends View implements ClipPathView {
         super(context, attrs, defStyleAttr);
         mBlurSizeOutline = getResources().getDimensionPixelSize(
                 R.dimen.blur_size_medium_outline);
-        mIsRtl = Utilities.isRtl(getResources());
     }
 
     /**
@@ -131,17 +130,15 @@ public class ClipIconView extends View implements ClipPathView {
             boolean followReturnBounds) {
         MarginLayoutParams lp = (MarginLayoutParams) container.getLayoutParams();
 
-        float dX = mIsRtl
-                ? rect.left - (dp.getDeviceProperties().getWidthPx() - lp.getMarginStart() - lp.width)
-                : rect.left - lp.getMarginStart();
-        float dY = rect.top - lp.topMargin;
-        container.setTranslationX(dX);
-        container.setTranslationY(dY);
-
         float minSize = Math.min(lp.width, lp.height);
+        if (minSize <= 0f || rect.isEmpty()) return;
+        // Margins can still be unresolved between target layout and the next traversal.
+        container.setTranslationX(rect.left - container.getLeft());
+        container.setTranslationY(rect.top - container.getTop());
         float scaleX = rect.width() / minSize;
         float scaleY = rect.height() / minSize;
-        float scale = Math.max(followReturnBounds ? .001f : 1f, Math.min(scaleX, scaleY));
+        float scale = Math.max(followReturnBounds || isOpening ? .001f : 1f,
+                Math.min(scaleX, scaleY));
         if (mTaskViewArtist != null) {
             mTaskViewArtist.taskViewDrawWidth = lp.width;
             mTaskViewArtist.taskViewDrawHeight = lp.height;
@@ -300,10 +297,8 @@ public class ClipIconView extends View implements ClipPathView {
                 lp.height = (int) Math.max(lp.height, lp.width * dp.getDeviceProperties().getAspectRatio());
             }
 
-            int left = mIsRtl
-                    ? dp.getDeviceProperties().getWidthPx() - lp.getMarginStart() - lp.width
-                    : lp.leftMargin;
-            layout(left, lp.topMargin, left + lp.width, lp.topMargin + lp.height);
+            // The parent FloatingIconView already applies the workspace offset.
+            layout(0, 0, lp.width, lp.height);
 
             float scale = Math.max((float) lp.height / originalHeight,
                     (float) lp.width / originalWidth);

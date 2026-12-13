@@ -38,9 +38,7 @@ import android.graphics.Rect;
 import android.graphics.RectF;
 import android.graphics.drawable.AdaptiveIconDrawable;
 import android.graphics.drawable.Drawable;
-import android.os.CancellationSignal;
 import android.util.AttributeSet;
-import android.util.Log;
 import android.util.Pair;
 import android.view.View;
 import android.view.ViewGroup;
@@ -81,18 +79,14 @@ import java.util.function.Supplier;
 public class FloatingIconView extends FrameLayout implements
         Animator.AnimatorListener, OnGlobalLayoutListener, OnPreDrawListener, FloatingView {
 
-    private static final String TAG = "FloatingIconView";
-
-    // Manages loading the icon on a worker thread
+    // Only an unclaimed preload is shared. Each animation owns its load after binding.
     private static @Nullable IconLoadResult sIconLoadResult;
-    private static long sFetchIconId = 0;
-    private static long sRecycledFetchIconId = sFetchIconId;
 
     public static final float SHAPE_PROGRESS_DURATION = 0.10f;
-    private static final RectF sTmpRectF = new RectF();
+    private final RectF mTmpRect = new RectF();
+    private final float[] mTargetPoints = new float[4];
 
     private Runnable mEndRunnable;
-    private CancellationSignal mLoadIconSignal;
 
     private final Launcher mLauncher;
     private final boolean mIsRtl;
@@ -104,6 +98,8 @@ public class FloatingIconView extends FrameLayout implements
     private @Nullable ViewGroup mLandingHost;
     private @Nullable Drawable mLandingDrawable;
     private final Matrix mLandingTransform = new Matrix();
+    private final RectF mLandingStartBounds = new RectF();
+    private float mLandingStartTime;
 
     private IconLoadResult mIconLoadResult;
 
@@ -122,7 +118,6 @@ public class FloatingIconView extends FrameLayout implements
     private RectF mPositionOut;
     private Runnable mOnTargetChangeRunnable;
 
-    private final Rect mFinalDrawableBounds = new Rect();
     private final Rect mTargetIconBounds = new Rect();
 
     private ListenerView mListenerView;
@@ -173,7 +168,13 @@ public class FloatingIconView extends FrameLayout implements
      */
     public void update(float alpha, RectF rect, float progress, float shapeProgressStart,
             float cornerRadius, boolean isOpening) {
-        update(alpha, rect, progress, shapeProgressStart, cornerRadius, isOpening, 0);
+        update(alpha, rect, progress, shapeProgressStart, cornerRadius, isOpening, 0, progress);
+    }
+
+    public void update(float alpha, RectF rect, float progress, float shapeProgressStart,
+            float cornerRadius, boolean isOpening, int taskViewDrawAlpha) {
+        update(alpha, rect, progress, shapeProgressStart, cornerRadius, isOpening,
+                taskViewDrawAlpha, progress);
     }
 
     /**
@@ -185,12 +186,15 @@ public class FloatingIconView extends FrameLayout implements
      * @param cornerRadius The corner radius of {@code rect}.
      * @param isOpening True if view is used for app open animation, false for app close animation.
      * @param taskViewDrawAlpha the drawn {@link com.android.quickstep.views.TaskView} alpha
+     * @param timelineProgress Monotonic animation time, independent of size overshoot.
      */
     public void update(float alpha, RectF rect, float progress, float shapeProgressStart,
-            float cornerRadius, boolean isOpening, int taskViewDrawAlpha) {
+            float cornerRadius, boolean isOpening, int taskViewDrawAlpha, float timelineProgress) {
+        if (mOriginalIcon == null) return;
         if (!isOpening && alpha >= 1f && taskViewDrawAlpha == 0 && mLandingDrawable == null) {
-            attachToLandingLayer();
+            attachToLandingLayer(timelineProgress);
         }
+        if (mLandingDrawable != null) updateLandingTransform(timelineProgress);
         // The non-running task home animation has some very funky first few frames because this
         // FIV hasn't fully laid out. During those frames, hide this FIV and continue drawing the
         // TaskView directly while transforming it in the place of this FIV. However, if we fade
@@ -210,6 +214,7 @@ public class FloatingIconView extends FrameLayout implements
 
     /** Rotate the animated icon around the same visible center as its app window. */
     public void setAppRotation(float degrees, RectF bounds) {
+        if (mOriginalIcon == null || bounds.isEmpty()) return;
         // ClipIconView.update positions/scales about (0, 0). Changing the pivot also changes
         // scaling, so compensate for that translation before adding the rotation.
         final float pivotX = bounds.width() / (2f * getScaleX());
@@ -224,9 +229,15 @@ public class FloatingIconView extends FrameLayout implements
 
     /** Keep the icon's content and outline on the same perspective plane as the app card. */
     public void setAppDeformation(float amount, RectF bounds) {
-        mIosBounds.set(0f, 0f, bounds.width() / Math.max(.001f, getScaleX()),
-                bounds.height() / Math.max(.001f, getScaleY()));
-        mIosDeformation.set(mIosShape.matrix(mIosBounds, amount, mIsOpening));
+        if (mOriginalIcon == null) return;
+        if (amount == 0f) {
+            if (mIosDeformation.isIdentity()) return;
+            mIosDeformation.reset();
+        } else {
+            mIosBounds.set(0f, 0f, bounds.width() / Math.max(.001f, getScaleX()),
+                    bounds.height() / Math.max(.001f, getScaleY()));
+            mIosDeformation.set(mIosShape.matrix(mIosBounds, amount, mIsOpening));
+        }
         invalidate();
         invalidateAnimationLayer();
     }
@@ -242,9 +253,6 @@ public class FloatingIconView extends FrameLayout implements
     @Override
     public void onAnimationEnd(Animator animator) {
         if (mIsAnimationContinuing) return;
-        if (mLoadIconSignal != null) {
-            mLoadIconSignal.cancel();
-        }
         if (mEndRunnable != null) {
             mEndRunnable.run();
         } else {
@@ -260,7 +268,8 @@ public class FloatingIconView extends FrameLayout implements
      * @param positionOut Rect that will hold the size and position of v.
      */
     private void matchPositionOf(Launcher launcher, View v, boolean isOpening, RectF positionOut) {
-        getLocationBoundsForView(launcher, v, isOpening, positionOut);
+        getLocationBoundsForView(launcher, v, isOpening, positionOut, mTargetIconBounds,
+                mTargetPoints);
         final InsettableFrameLayout.LayoutParams lp = new InsettableFrameLayout.LayoutParams(
                 Math.round(positionOut.width()),
                 Math.round(positionOut.height()));
@@ -287,8 +296,15 @@ public class FloatingIconView extends FrameLayout implements
         // animation frame.
         int left = mIsRtl
                 ? mLauncher.getDeviceProfile().getDeviceProperties().getWidthPx() - lp.getMarginStart() - lp.width
-                : lp.leftMargin;
+                : lp.getMarginStart();
+        int oldLeft = getLeft();
+        int oldTop = getTop();
         layout(left, lp.topMargin, left + lp.width, lp.topMargin + lp.height);
+        if (isAttachedToWindow()) {
+            // Keep the displayed frame fixed when a target moves or an adaptive icon loads.
+            setTranslationX(getTranslationX() + oldLeft - getLeft());
+            setTranslationY(getTranslationY() + oldTop - getTop());
+        }
     }
 
     private static void getLocationBoundsForView(Launcher launcher, View v, boolean isOpening,
@@ -303,6 +319,11 @@ public class FloatingIconView extends FrameLayout implements
      */
     public static void getLocationBoundsForView(Launcher launcher, View v, boolean isOpening,
             RectF outRect, Rect outViewBounds) {
+        getLocationBoundsForView(launcher, v, isOpening, outRect, outViewBounds, null);
+    }
+
+    private static void getLocationBoundsForView(Launcher launcher, View v, boolean isOpening,
+            RectF outRect, Rect outViewBounds, @Nullable float[] points) {
         // ArkUI: preview targets retain their displayed translation and scale on app return.
         boolean ignoreTransform = !isOpening && v.getId() != R.id.folder_preview_app;
         if (v instanceof DeepShortcutView dsv) {
@@ -328,7 +349,7 @@ public class FloatingIconView extends FrameLayout implements
         }
 
         Utilities.getBoundsForViewInDragLayer(launcher.getDragLayer(), v, outViewBounds,
-                ignoreTransform, null /** recycle */, outRect);
+                ignoreTransform, points, outRect);
     }
 
     /**
@@ -386,22 +407,28 @@ public class FloatingIconView extends FrameLayout implements
             }
         }
 
-        drawable = drawable == null ? null : drawable.getConstantState().newDrawable();
+        drawable = cloneDrawable(drawable);
         int iconOffset = getOffsetForIconBounds(l, drawable, pos);
         // Clone right away as we are on the background thread instead of blocking the
         // main thread later
-        Drawable btvClone = btvIcon == null ? null : btvIcon.getConstantState().newDrawable();
+        Drawable btvClone = cloneDrawable(btvIcon);
         synchronized (outIconLoadResult) {
+            if (outIconLoadResult.cancelled) return;
             outIconLoadResult.btvDrawable = () -> btvClone;
             outIconLoadResult.drawable = drawable;
             outIconLoadResult.badge = badge;
             outIconLoadResult.iconOffset = iconOffset;
+            outIconLoadResult.isIconLoaded = true;
             if (outIconLoadResult.onIconLoaded != null) {
                 l.getMainExecutor().execute(outIconLoadResult.onIconLoaded);
                 outIconLoadResult.onIconLoaded = null;
             }
-            outIconLoadResult.isIconLoaded = true;
         }
+    }
+
+    private static @Nullable Drawable cloneDrawable(@Nullable Drawable drawable) {
+        Drawable.ConstantState state = drawable == null ? null : drawable.getConstantState();
+        return state == null ? null : state.newDrawable();
     }
 
     /**
@@ -420,17 +447,8 @@ public class FloatingIconView extends FrameLayout implements
         mBadge = badge;
         mClipIconView.setIcon(drawable, iconOffset, lp, mIsOpening, usingCustomShape, dp);
         if (drawable instanceof AdaptiveIconDrawable) {
-            final int originalHeight = lp.height;
-            final int originalWidth = lp.width;
-
-            mFinalDrawableBounds.set(0, 0, originalWidth, originalHeight);
-
-            float aspectRatio = mLauncher.getDeviceProfile().getDeviceProperties().getAspectRatio();
-            if (dp.getDeviceProperties().isLandscape()) {
-                lp.width = (int) Math.max(lp.width, lp.height * aspectRatio);
-            } else {
-                lp.height = (int) Math.max(lp.height, lp.width * aspectRatio);
-            }
+            // ClipIconView already expanded these layout params to the display aspect ratio.
+            updatePosition(mPositionOut, lp);
             setLayoutParams(lp);
 
             final LayoutParams clipViewLp = (LayoutParams) mClipIconView.getLayoutParams();
@@ -475,36 +493,23 @@ public class FloatingIconView extends FrameLayout implements
      * callback to set the icon once the icon result is loaded.
      */
     private void checkIconResult() {
-        CancellationSignal cancellationSignal = new CancellationSignal();
-
-        if (mIconLoadResult == null) {
-            Log.w(TAG, "No icon load result found in checkIconResult");
-            return;
-        }
-
-        synchronized (mIconLoadResult) {
-            if (mIconLoadResult.isIconLoaded) {
-                setIcon(mIconLoadResult.drawable, mIconLoadResult.badge,
-                        mIconLoadResult.btvDrawable, mIconLoadResult.iconOffset,
-                        mIconLoadResult.usingCustomShape);
-                setVisibility(VISIBLE);
-                updateViewsVisibility(false  /* isVisible */);
-            } else {
-                mIconLoadResult.onIconLoaded = () -> {
-                    if (cancellationSignal.isCanceled()) {
-                        return;
-                    }
-
-                    setIcon(mIconLoadResult.drawable, mIconLoadResult.badge,
-                            mIconLoadResult.btvDrawable, mIconLoadResult.iconOffset,
-                            mIconLoadResult.usingCustomShape);
-
-                    setVisibility(VISIBLE);
-                    updateViewsVisibility(false  /* isVisible */);
-                };
-                mLoadIconSignal = cancellationSignal;
+        IconLoadResult result = mIconLoadResult;
+        synchronized (result) {
+            if (!result.isIconLoaded) {
+                result.onIconLoaded = () -> applyIcon(result);
+                return;
             }
         }
+        applyIcon(result);
+    }
+
+    private void applyIcon(IconLoadResult result) {
+        // The worker may have posted this callback before the view was retired or reused.
+        if (result != mIconLoadResult || result.cancelled || mOriginalIcon == null) return;
+        setIcon(result.drawable, result.badge, result.btvDrawable, result.iconOffset,
+                result.usingCustomShape);
+        setVisibility(VISIBLE);
+        updateViewsVisibility(false);
     }
 
     @WorkerThread
@@ -568,13 +573,27 @@ public class FloatingIconView extends FrameLayout implements
         return true;
     }
 
-    private void attachToLandingLayer() {
+    /** Map the stored spring pose through the page's current scroll and workspace scale. */
+    public static @Nullable Matrix getLandingTransform(View icon) {
+        if (icon == null || !(icon.getTag(R.id.floating_icon_owner) instanceof FloatingIconView owner)
+                || owner.mLandingHost == null || !owner.mLandingHost.isAttachedToWindow()
+                || !(owner.getParent() instanceof View parent)) return null;
+        Matrix transform = new Matrix();
+        owner.mLandingHost.transformMatrixToGlobal(transform);
+        parent.transformMatrixToLocal(transform);
+        transform.preConcat(owner.mLandingTransform);
+        return transform;
+    }
+
+    private void attachToLandingLayer(float timelineProgress) {
         if (mOriginalIcon == null || !mOriginalIcon.isAttachedToWindow()
                 || !(mOriginalIcon.getParent() instanceof ViewGroup host)
                 || !mapParentTo(host, mLandingTransform)) return;
-        // Freeze the animation's destination in this page's coordinates. Paging and workspace
-        // reveal transforms now carry the landed icon directly instead of chasing a moving target.
+        // Preserve the transfer frame in page coordinates. Subsequent page scrolls carry
+        // the icon directly instead of making the spring chase a moving destination.
         mLandingHost = host;
+        mLandingStartTime = timelineProgress;
+        mLandingTransform.mapRect(mLandingStartBounds, mPositionOut);
         mLandingDrawable = new Drawable() {
             @Override public void draw(Canvas canvas) {
                 int save = canvas.save();
@@ -589,6 +608,27 @@ public class FloatingIconView extends FrameLayout implements
         mLandingDrawable.setBounds(0, 0, host.getWidth(), host.getHeight());
         host.getOverlay().add(mLandingDrawable);
         invalidate();
+    }
+
+    private void updateLandingTransform(float time) {
+        // The initial inverse transform includes the workspace zoom at transfer time.
+        // Let it settle to the icon's actual local bounds before revealing the real view.
+        if (time <= mLandingStartTime || mLandingStartTime >= 1f || mPositionOut.isEmpty()
+                || mLandingHost == null
+                || mOriginalIcon.getParent() != mLandingHost
+                || !(mOriginalIcon instanceof BubbleTextView || mOriginalIcon instanceof FolderIcon)
+                || mTargetIconBounds.isEmpty()) return;
+        mTmpRect.set(mTargetIconBounds);
+        mOriginalIcon.getMatrix().mapRect(mTmpRect);
+        mTmpRect.offset(mOriginalIcon.getLeft() - mLandingHost.getScrollX(),
+                mOriginalIcon.getTop() - mLandingHost.getScrollY() + mIconOffsetY);
+        float t = (time - mLandingStartTime) / (1f - mLandingStartTime);
+        t = t * t * (3f - 2f * t);
+        mTmpRect.set(Utilities.mapRange(t, mLandingStartBounds.left, mTmpRect.left),
+                Utilities.mapRange(t, mLandingStartBounds.top, mTmpRect.top),
+                Utilities.mapRange(t, mLandingStartBounds.right, mTmpRect.right),
+                Utilities.mapRange(t, mLandingStartBounds.bottom, mTmpRect.bottom));
+        mLandingTransform.setRectToRect(mPositionOut, mTmpRect, Matrix.ScaleToFit.FILL);
     }
 
     private void invalidateAnimationLayer() {
@@ -632,29 +672,29 @@ public class FloatingIconView extends FrameLayout implements
         fastFinish();
     }
 
+    /** The live session has been replaced. A transferred icon belongs to its snapshot. */
+    public void onWindowReplaced() {
+        if (!mIsAnimationContinuing) releaseIcon();
+    }
+
     @Override
     public void fastFinish() {
         if (mIsAnimationContinuing) return;
+        Runnable end = mEndRunnable;
         if (mFastFinishRunnable != null) {
             Runnable finish = mFastFinishRunnable;
             mFastFinishRunnable = null;
             // Cancellation can re-enter fastFinish through an animation factory's cleanup.
             finish.run();
             // finish() may hand this icon to a snapshot instead of ending its visual tail.
-            if (mIsAnimationContinuing) return;
+            if (mIsAnimationContinuing || end != mEndRunnable) return;
         }
-        if (mLoadIconSignal != null) {
-            mLoadIconSignal.cancel();
-            mLoadIconSignal = null;
-        }
-        if (mEndRunnable != null) {
-            mEndRunnable.run();
-            mEndRunnable = null;
-        }
+        if (end != null) end.run();
     }
 
     @Override
     public void onAnimationStart(Animator animator) {
+        if (mOriginalIcon == null) return;
         if ((mIconLoadResult != null && mIconLoadResult.isIconLoaded)
                 || (!mIsOpening && mBtvDrawable.getBackground() != null)) {
             // No need to wait for icon load since we can display the BubbleTextView drawable.
@@ -693,17 +733,11 @@ public class FloatingIconView extends FrameLayout implements
     public void onGlobalLayout() {
         if (mLandingDrawable != null) return;
         if (mOriginalIcon != null && mOriginalIcon.isAttachedToWindow() && mPositionOut != null) {
-            getLocationBoundsForView(mLauncher, mOriginalIcon, mIsOpening, sTmpRectF,
-                    mTargetIconBounds);
-            sTmpRectF.offset(0, mIconOffsetY);
-            if (!sTmpRectF.equals(mPositionOut)) {
-                int oldLeft = getLeft();
-                int oldTop = getTop();
-                updatePosition(sTmpRectF, (InsettableFrameLayout.LayoutParams) getLayoutParams());
-                // Changing the landing bounds must not move the already displayed window.
-                // Its spring will integrate towards the new bounds on the next frame.
-                setTranslationX(getTranslationX() + oldLeft - getLeft());
-                setTranslationY(getTranslationY() + oldTop - getTop());
+            getLocationBoundsForView(mLauncher, mOriginalIcon, mIsOpening, mTmpRect,
+                    mTargetIconBounds, mTargetPoints);
+            mTmpRect.offset(0, mIconOffsetY);
+            if (!mTmpRect.isEmpty() && !mTmpRect.equals(mPositionOut)) {
+                updatePosition(mTmpRect, (InsettableFrameLayout.LayoutParams) getLayoutParams());
                 if (mOnTargetChangeRunnable != null) {
                     mOnTargetChangeRunnable.run();
                 }
@@ -732,7 +766,7 @@ public class FloatingIconView extends FrameLayout implements
             } else {
                 btvIcon = btv.getIcon();
                 // Clone when needed
-                btvDrawableSupplier = () -> btvIcon.getConstantState().newDrawable();
+                btvDrawableSupplier = () -> cloneDrawable(btvIcon);
             }
         } else {
             btvIcon = null;
@@ -749,15 +783,13 @@ public class FloatingIconView extends FrameLayout implements
         IconLoadResult result = new IconLoadResult(info, isThemed, usingCustomShape);
         result.btvDrawable = btvDrawableSupplier;
 
-        final long fetchIconId = sFetchIconId++;
+        resetIconLoadResult();
+        sIconLoadResult = result;
         MODEL_EXECUTOR.getHandler().postAtFrontOfQueue(() -> {
-            if (fetchIconId < sRecycledFetchIconId) {
-                return;
-            }
+            if (result.cancelled) return;
             getIconResult(l, v, info, position, btvIcon, result);
         });
 
-        sIconLoadResult = result;
         return result;
     }
 
@@ -765,6 +797,7 @@ public class FloatingIconView extends FrameLayout implements
      * Resets the static icon load result used for preloading the icon for a launching app.
      */
     public static void resetIconLoadResult() {
+        if (sIconLoadResult != null) sIconLoadResult.cancelled = true;
         sIconLoadResult = null;
     }
 
@@ -795,6 +828,12 @@ public class FloatingIconView extends FrameLayout implements
         view.mMatchVisibilityView = visibilitySyncView;
         view.mFadeOutView = fadeOutView;
         view.mPositionOut = positionOut;
+        if (hideOriginal) {
+            if (originalView.getTag(R.id.floating_icon_owner) instanceof FloatingIconView old) {
+                old.releaseIcon();
+            }
+            originalView.setTag(R.id.floating_icon_owner, view);
+        }
 
         // Get the drawable on the background thread
         boolean shouldLoadIcon = originalView.getTag() instanceof ItemInfo && hideOriginal;
@@ -805,9 +844,11 @@ public class FloatingIconView extends FrameLayout implements
                 view.mIconLoadResult = fetchIcon(launcher, originalView,
                         (ItemInfo) originalView.getTag(), isOpening);
             }
+            sIconLoadResult = null;
             view.setOriginalDrawableBackground(view.mIconLoadResult.btvDrawable);
+        } else {
+            resetIconLoadResult();
         }
-        resetIconLoadResult();
 
         // Match the position of the original view.
         view.matchPositionOf(launcher, originalView, isOpening, positionOut);
@@ -822,18 +863,8 @@ public class FloatingIconView extends FrameLayout implements
 
         view.mEndRunnable = () -> {
             view.mEndRunnable = null;
-
-            if (view.mFadeOutView != null) {
-                view.mFadeOutView.postAlpha(1f);
-                view.mFadeOutView.postForceHideDotRingAsFloatingIconViewCompanion(false);
-            }
-
-            if (hideOriginal) {
-                view.updateViewsVisibility(true /* isVisible */);
-                view.finish(dragLayer);
-            } else {
-                view.finish(dragLayer);
-            }
+            view.releaseIcon();
+            view.finish(dragLayer);
         };
 
         // Must be called after matchPositionOf so that we know what size to load.
@@ -846,10 +877,28 @@ public class FloatingIconView extends FrameLayout implements
         return view;
     }
 
-    private void updateViewsVisibility(boolean isVisible) {
-        if (mOriginalIcon != null) {
-            setPropertiesVisible(mOriginalIcon, isVisible);
+    /** Stop drawing a superseded icon without recycling a view still held by its animator. */
+    private void releaseIcon() {
+        if (mOriginalIcon == null) return;
+        if (mIconLoadResult != null) mIconLoadResult.cancelled = true;
+        setVisibility(INVISIBLE);
+        invalidateAnimationLayer();
+        if (mFadeOutView != null) {
+            mFadeOutView.postAlpha(1f);
+            mFadeOutView.postForceHideDotRingAsFloatingIconViewCompanion(false);
         }
+        if (mOriginalIcon.getTag(R.id.floating_icon_owner) == this) {
+            updateViewsVisibility(true);
+            mOriginalIcon.setTag(R.id.floating_icon_owner, null);
+        }
+        mOriginalIcon = null;
+        mMatchVisibilityView = null;
+        mFadeOutView = null;
+    }
+
+    private void updateViewsVisibility(boolean isVisible) {
+        if (mOriginalIcon == null || mOriginalIcon.getTag(R.id.floating_icon_owner) != this) return;
+        setPropertiesVisible(mOriginalIcon, isVisible);
         if (mMatchVisibilityView != null) {
             mMatchVisibilityView.postVisibilityAsFloatingIconViewCompanion(isVisible);
         }
@@ -881,12 +930,7 @@ public class FloatingIconView extends FrameLayout implements
         setScaleX(1);
         setScaleY(1);
         setAlpha(1);
-        if (mLoadIconSignal != null) {
-            mLoadIconSignal.cancel();
-        }
-        mLoadIconSignal = null;
         mEndRunnable = null;
-        mFinalDrawableBounds.setEmpty();
         mIsOpening = false;
         mIsAnimationContinuing = false;
         mPositionOut = null;
@@ -895,7 +939,6 @@ public class FloatingIconView extends FrameLayout implements
         mOriginalIcon = null;
         mOnTargetChangeRunnable = null;
         mBadge = null;
-        sRecycledFetchIconId = sFetchIconId;
         mIconLoadResult = null;
         mClipIconView.recycle();
         mBtvDrawable.setBackground(null);
@@ -909,12 +952,13 @@ public class FloatingIconView extends FrameLayout implements
         final ItemInfo itemInfo;
         final boolean isThemed;
         final boolean usingCustomShape;
-        Supplier<Drawable> btvDrawable;
+        volatile Supplier<Drawable> btvDrawable;
         Drawable drawable;
         Drawable badge;
         int iconOffset;
         Runnable onIconLoaded;
-        boolean isIconLoaded;
+        volatile boolean isIconLoaded;
+        volatile boolean cancelled;
 
         IconLoadResult(ItemInfo itemInfo, boolean isThemed, boolean usingCustomShape) {
             this.itemInfo = itemInfo;
