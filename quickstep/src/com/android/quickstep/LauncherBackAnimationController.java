@@ -102,6 +102,7 @@ public class LauncherBackAnimationController {
 
     private final QuickstepTransitionManager mQuickstepTransitionManager;
     private final Matrix mTransformMatrix = new Matrix();
+    private final float[] mMatrixValues = new float[9];
     /** The window position at the beginning of the back animation. */
     private final Rect mStartRect = new Rect();
     /** The current window position. */
@@ -122,6 +123,8 @@ public class LauncherBackAnimationController {
     private float mBackProgress = 0;
     private boolean mBackInProgress = false;
     private boolean mWaitStartTransition = false;
+    private boolean mReturningToApp;
+    private BackAnimState mCommittedAnimation;
     private OnBackInvokedCallbackStub mBackCallback;
     private IRemoteAnimationFinishedCallback mAnimationFinishedCallback;
     private final BackProgressAnimator mProgressAnimator = new BackProgressAnimator();
@@ -157,19 +160,20 @@ public class LauncherBackAnimationController {
      * @param handler Handler to the thread to run the animations on.
      */
     public void registerBackCallbacks(Handler handler) {
+        if (mBackCallback != null) return;
         mBackCallback = new OnBackInvokedCallbackStub(handler, mProgressAnimator,
                 mProgressInterpolator, this);
         SystemUiProxy.INSTANCE.get(mLauncher).setBackToLauncherCallback(mBackCallback,
-                new RemoteAnimationRunnerStub(this, handler));
+                new RemoteAnimationRunnerStub(mBackCallback));
     }
 
     private static class OnBackInvokedCallbackStub extends IOnBackInvokedCallback.Stub {
-        private Handler mHandler;
-        private BackProgressAnimator mProgressAnimator;
+        private final Handler mHandler;
+        private final BackProgressAnimator mProgressAnimator;
         private final Interpolator mProgressInterpolator;
         // LauncherBackAnimationController has strong reference to Launcher activity, the binder
         // callback should not hold strong reference to it to avoid memory leak.
-        private WeakReference<LauncherBackAnimationController> mControllerRef;
+        private final WeakReference<LauncherBackAnimationController> mControllerRef;
 
         private OnBackInvokedCallbackStub(
                 Handler handler,
@@ -182,11 +186,19 @@ public class LauncherBackAnimationController {
             mControllerRef = new WeakReference<>(controller);
         }
 
+        private LauncherBackAnimationController getController() {
+            LauncherBackAnimationController controller = mControllerRef.get();
+            return controller != null && controller.mBackCallback == this ? controller : null;
+        }
+
         @Override
         public void onBackCancelled() {
             mHandler.post(() -> {
-                LauncherBackAnimationController controller = mControllerRef.get();
-                if (controller != null) {
+                LauncherBackAnimationController controller = getController();
+                if (controller != null && !controller.mReturningToApp
+                        && controller.mBackInProgress && controller.mCommittedAnimation == null) {
+                    controller.mWaitStartTransition = false;
+                    controller.mReturningToApp = true;
                     mProgressAnimator.onBackCancelled(controller::onCancelFinished);
                 }
             });
@@ -195,13 +207,11 @@ public class LauncherBackAnimationController {
         @Override
         public void onBackInvoked() {
             mHandler.post(() -> {
-                LauncherBackAnimationController controller = mControllerRef.get();
-                if (controller != null) {
-                    controller.mWaitStartTransition = true;
-                    if (controller.mBackTarget != null && controller.mBackInProgress) {
-                        controller.startTransition();
-                    }
-                }
+                LauncherBackAnimationController controller = getController();
+                if (controller == null || !controller.mBackInProgress || controller.mReturningToApp
+                        || controller.mCommittedAnimation != null) return;
+                controller.mWaitStartTransition = true;
+                if (controller.mBackTarget != null) controller.startTransition();
                 mProgressAnimator.reset();
             });
         }
@@ -209,8 +219,10 @@ public class LauncherBackAnimationController {
         @Override
         public void onBackProgressed(BackMotionEvent backMotionEvent) {
             mHandler.post(() -> {
-                LauncherBackAnimationController controller = mControllerRef.get();
+                LauncherBackAnimationController controller = getController();
                 if (controller == null
+                        || controller.mReturningToApp
+                        || controller.mCommittedAnimation != null
                         || controller.mLauncher == null
                         || !controller.mLauncher.isStarted()) {
                     // Skip animating back progress if Launcher isn't visible yet.
@@ -223,10 +235,19 @@ public class LauncherBackAnimationController {
         @Override
         public void onBackStarted(BackMotionEvent backEvent) {
             mHandler.post(() -> {
-                LauncherBackAnimationController controller = mControllerRef.get();
-                if (controller != null) {
+                LauncherBackAnimationController controller = getController();
+                if (controller != null && controller.mCommittedAnimation == null) {
+                    boolean resume = controller.mReturningToApp
+                            && backEvent.getSwipeEdge() != BackEvent.EDGE_NONE;
                     controller.initBackMotion(backEvent);
+                    if (resume) {
+                        // The cancel spring is still moving. Starting it again would dispatch
+                        // a synthetic full-screen frame before the next finger position.
+                        mProgressAnimator.onBackProgressed(backEvent);
+                        return;
+                    }
                     controller.tryStartBackAnimation();
+                    if (!controller.mBackInProgress) return;
                     mProgressAnimator.onBackStarted(backEvent, event -> {
                         float backProgress = event.getProgress();
                         controller.mBackProgress =
@@ -250,27 +271,23 @@ public class LauncherBackAnimationController {
     }
 
     private static class RemoteAnimationRunnerStub extends IRemoteAnimationRunner.Stub {
+        private final OnBackInvokedCallbackStub mCallback;
 
-        // LauncherBackAnimationController has strong reference to Launcher activity, the binder
-        // callback should not hold strong reference to it to avoid memory leak.
-        private WeakReference<LauncherBackAnimationController> mControllerRef;
-        private final Handler mHandler;
-
-        private RemoteAnimationRunnerStub(LauncherBackAnimationController controller,
-                Handler handler) {
-            mControllerRef = new WeakReference<>(controller);
-            mHandler = handler;
+        private RemoteAnimationRunnerStub(OnBackInvokedCallbackStub callback) {
+            mCallback = callback;
         }
 
         @Override
         public void onAnimationStart(int transit, RemoteAnimationTarget[] apps,
                 RemoteAnimationTarget[] wallpapers, RemoteAnimationTarget[] nonApps,
                 IRemoteAnimationFinishedCallback finishedCallback) {
-            LauncherBackAnimationController controller = mControllerRef.get();
-            if (controller == null) {
-                return;
-            }
-            final Runnable r = () -> {
+            mCallback.mHandler.post(() -> {
+                LauncherBackAnimationController controller = mCallback.getController();
+                if (controller == null) {
+                    notifyFinished(finishedCallback);
+                    return;
+                }
+                if (controller.mAnimationFinishedCallback != null) controller.cancelBackAnimation();
                 for (final RemoteAnimationTarget target : apps) {
                     if (MODE_CLOSING == target.mode) {
                         controller.mBackTarget = target;
@@ -280,25 +297,50 @@ public class LauncherBackAnimationController {
                     }
                 }
                 controller.mAnimationFinishedCallback = finishedCallback;
+                if (controller.mBackTarget == null) {
+                    controller.cancelBackAnimation();
+                    return;
+                }
                 controller.tryStartBackAnimation();
                 if (controller.mWaitStartTransition) {
                     controller.startTransition();
                 }
-            };
-            if (mHandler != null) {
-                mHandler.post(r);
-            } else {
-                r.run();
-            }
+            });
         }
 
         @Override
-        public void onAnimationCancelled() {}
+        public void onAnimationCancelled() {
+            mCallback.mHandler.post(() -> {
+                LauncherBackAnimationController controller = mCallback.getController();
+                if (controller != null) controller.cancelBackAnimation();
+            });
+        }
+    }
+
+    private static void notifyFinished(IRemoteAnimationFinishedCallback callback) {
+        if (callback == null) return;
+        try {
+            callback.onAnimationFinished();
+        } catch (RemoteException e) {
+            Log.w("ShellBackPreview", "Failed call onBackAnimationFinished", e);
+        }
+    }
+
+    private void cancelBackAnimation() {
+        if (!mBackInProgress && mAnimationFinishedCallback == null
+                && mBackTarget == null && mLauncherTarget == null) return;
+        mProgressAnimator.removeOnBackCancelledFinishCallback();
+        mProgressAnimator.reset();
+        BackAnimState committed = mCommittedAnimation;
+        // Cancelling an AnimatorSet can synchronously deliver its completion callback.
+        mCommittedAnimation = null;
+        if (committed != null) committed.cancel();
+        onCancelFinished();
     }
 
     private void onCancelFinished() {
         customizeStatusBarAppearance(false);
-        if (!mLauncher.getWorkspace().isOverlayShown()
+        if (!mCurrentRect.isEmpty() && !mLauncher.getWorkspace().isOverlayShown()
                 && !mLauncher.isInState(LauncherState.ALL_APPS)) {
             setLauncherScale(ScalingWorkspaceRevealAnim.MAX_SIZE);
         }
@@ -310,7 +352,7 @@ public class LauncherBackAnimationController {
         if (mBackCallback != null) {
             SystemUiProxy.INSTANCE.get(mLauncher).clearBackToLauncherCallback(mBackCallback);
         }
-        mProgressAnimator.reset();
+        cancelBackAnimation();
         mBackCallback = null;
     }
 
@@ -322,18 +364,17 @@ public class LauncherBackAnimationController {
         // gesture was committed (not cancelled). BackAnimationController prevents that. Therefore
         // we don't have to handle that case.
         mProgressAnimator.removeOnBackCancelledFinishCallback();
+        mReturningToApp = false;
+        mWaitStartTransition = false;
         mBackInProgress = true;
         mInitialTouchPos.set(backEvent.getTouchX(), backEvent.getTouchY());
     }
 
     private void tryStartBackAnimation() {
-        if (mBackTarget == null || !mBackInProgress) {
+        if (mBackTarget == null || !mBackInProgress || !mCurrentRect.isEmpty()) {
             return;
         }
 
-        mTransaction
-                .show(mBackTarget.leash)
-                .setAnimationTransaction();
         mStartRect.set(mBackTarget.windowConfiguration.getMaxBounds());
 
         // inset bottom in case of taskbar being present
@@ -342,6 +383,11 @@ public class LauncherBackAnimationController {
             mStartRect.inset(0, 0, 0, mBackTarget.contentInsets.bottom);
         }
 
+        if (mStartRect.isEmpty() || !mBackTarget.leash.isValid()) {
+            cancelBackAnimation();
+            return;
+        }
+        mTransaction.show(mBackTarget.leash).setAnimationTransaction();
         mLauncherTargetView = mQuickstepTransitionManager.findLauncherView(
                 new RemoteAnimationTarget[]{ mBackTarget });
         setLauncherTargetViewVisible(false);
@@ -365,10 +411,14 @@ public class LauncherBackAnimationController {
 
     private void setLauncherTargetViewVisible(boolean isVisible) {
         if (mLauncherTargetView instanceof BubbleTextView) {
-            ((BubbleTextView) mLauncherTargetView).setIconVisible(isVisible);
+            if (!isVisible || mLauncherTargetView.getTag(R.id.floating_icon_owner) == null) {
+                ((BubbleTextView) mLauncherTargetView).setIconVisible(isVisible);
+            }
         } else if (mLauncherTargetView instanceof LauncherAppWidgetHostView) {
             mLauncherTargetView.setAlpha(isVisible ? 1f : 0f);
         }
+        // After handoff only the floating icon may restore its workspace counterpart.
+        if (isVisible) mLauncherTargetView = null;
     }
 
     private void setLauncherScale(float scale) {
@@ -469,7 +519,7 @@ public class LauncherBackAnimationController {
         mTransformMatrix.postTranslate(targetRect.left, targetRect.top);
 
         if (mBackTarget.leash.isValid()) {
-            mTransaction.setMatrix(mBackTarget.leash, mTransformMatrix, new float[9]);
+            mTransaction.setMatrix(mBackTarget.leash, mTransformMatrix, mMatrixValues);
             mTransaction.setWindowCrop(mBackTarget.leash, mStartRect);
             mTransaction.setCornerRadius(mBackTarget.leash, cornerRadius);
         }
@@ -483,7 +533,9 @@ public class LauncherBackAnimationController {
 
     private void startTransition() {
         mWaitStartTransition = false;
-        if (mLauncher.isDestroyed()) {
+        if (mLauncher.isDestroyed() || mBackTarget == null || !mBackTarget.leash.isValid()
+                || mCurrentRect.isEmpty()) {
+            cancelBackAnimation();
             return;
         }
         mLauncher.setPredictiveBackToHomeInProgress(true);
@@ -523,6 +575,9 @@ public class LauncherBackAnimationController {
     }
 
     private void finishAnimation() {
+        mCommittedAnimation = null;
+        mWaitStartTransition = false;
+        mReturningToApp = false;
         mLauncher.setPredictiveBackToHomeInProgress(false);
         if (mBackTarget != null && mBackTarget.leash.isValid()) {
             mBackTarget.leash.release();
@@ -539,18 +594,11 @@ public class LauncherBackAnimationController {
         mStartRect.setEmpty();
         mInitialTouchPos.set(0, 0);
         setLauncherTargetViewVisible(true);
-        mLauncherTargetView = null;
         // We don't call customizeStatusBarAppearance here to prevent the status bar update with
         // the legacy appearance. It should be refreshed after the transition done.
         mOverridingStatusBarFlags = false;
-        if (mAnimationFinishedCallback != null) {
-            try {
-                mAnimationFinishedCallback.onAnimationFinished();
-            } catch (RemoteException e) {
-                Log.w("ShellBackPreview", "Failed call onBackAnimationFinished", e);
-            }
-            mAnimationFinishedCallback = null;
-        }
+        IRemoteAnimationFinishedCallback callback = mAnimationFinishedCallback;
+        mAnimationFinishedCallback = null;
         if (mScrimAlphaAnimator != null && mScrimAlphaAnimator.isRunning()) {
             mScrimAlphaAnimator.cancel();
             mScrimAlphaAnimator = null;
@@ -563,10 +611,15 @@ public class LauncherBackAnimationController {
             mLauncher.getDepthController().pauseBlursOnWindows(false);
         }
         mLastBlurRadius = 0;
+        notifyFinished(callback);
     }
 
     private void startTransitionAnimations(BackAnimState backAnim) {
-        backAnim.addOnAnimCompleteCallback(this::finishAnimation);
+        mCommittedAnimation = backAnim;
+        backAnim.addOnAnimCompleteCallback(() -> {
+            if (mCommittedAnimation == backAnim) finishAnimation();
+        });
+        if (mCommittedAnimation != backAnim) return;
         if (mScrimLayer == null) {
             // Scrim hasn't been attached yet. Let's attach it.
             addScrimLayer();

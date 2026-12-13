@@ -150,11 +150,11 @@ public class RectFSpringAnim extends ReleaseCheck {
         tail.setInterpolator(com.android.app.animation.Interpolators.LINEAR);
         tail.addUpdateListener(animation -> {
             float time = (float) animation.getAnimatedValue();
-            mHomeElapsed = time;
             // The source is cancelled, so its target-change callback no longer retargets
-            // the springs. Follow the icon's live bounds from the continuation instead.
-            mHomeX.retarget(mTargetRect.centerX(), time);
-            mHomeY.retarget(mTargetRect.centerY(), time);
+            // the springs. Retarget at the last displayed time, just like live frames.
+            mHomeX.retarget(mTargetRect.centerX(), mHomeElapsed);
+            mHomeY.retarget(mTargetRect.centerY(), mHomeElapsed);
+            mHomeElapsed = time;
             float endWidth = mTargetRect.width(), endHeight = mTargetRect.height();
             float curve = mMotion.homeInterpolator.getInterpolation(time / mMotion.homeDuration);
             float x = time >= mMotion.homeDuration ? mTargetRect.centerX()
@@ -576,6 +576,12 @@ public class RectFSpringAnim extends ReleaseCheck {
                 animatorListener.onAnimationEnd(null);
             }
         }
+    }
+
+    /** Abort a return to Home when the gesture was cancelled and the app stays open. */
+    public void cancelWithoutContinuation() {
+        mOnCancelContinuation = null;
+        cancel();
     }
 
     public void cancel() {

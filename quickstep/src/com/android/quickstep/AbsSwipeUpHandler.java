@@ -1462,11 +1462,11 @@ public abstract class AbsSwipeUpHandler<
     protected final void finishHomeAnimationAtCurrentPosition() {
         if (mGestureState.getEndTarget() != HOME || mIsSwipingPipToHome
                 || mSmallWindowCommitted) {
-            endRunningWindowAnim(false /* cancel */);
+            finishRunningWindowAnim(RunningWindowAnim::end);
             return;
         }
         if (mRunningWindowAnim == null) return;
-        endRunningWindowAnim(true /* cancel */);
+        finishRunningWindowAnim(RunningWindowAnim::handOff);
         // Cancelling the visual animation skips its success listener. Still finish the recents
         // controller when Launcher consumes the interaction, or its live app leash stays visible.
         if (mRecentsAnimationController != null && !mCanceled
@@ -1475,20 +1475,10 @@ public abstract class AbsSwipeUpHandler<
         }
     }
 
-    private void endRunningWindowAnim(boolean cancel) {
+    private void finishRunningWindowAnim(Consumer<RunningWindowAnim> finish) {
         if (mRunningWindowAnim != null) {
-            if (cancel) {
-                for (RunningWindowAnim r : mRunningWindowAnim) {
-                    if (r != null) {
-                        r.cancel();
-                    }
-                }
-            } else {
-                for (RunningWindowAnim r : mRunningWindowAnim) {
-                    if (r != null) {
-                        r.end();
-                    }
-                }
+            for (RunningWindowAnim animation : mRunningWindowAnim) {
+                if (animation != null) finish.accept(animation);
             }
         }
         if (mParallelRunningAnim != null) {
@@ -2084,7 +2074,7 @@ public abstract class AbsSwipeUpHandler<
                 }
                 // Since this is an edge case, just cancel and relaunch with default activity
                 // options (since we don't know if there's an associated app icon to launch from)
-                endRunningWindowAnim(true /* cancel */);
+                finishRunningWindowAnim(RunningWindowAnim::cancel);
                 TaskStackChangeListeners.getInstance().unregisterTaskStackListener(
                         mActivityRestartListener);
                 ActivityManagerWrapper.getInstance().startActivityFromRecents(task.taskId, null);
@@ -2835,7 +2825,7 @@ public abstract class AbsSwipeUpHandler<
         mCanceled = true;
         mCurrentShift.cancelAnimation();
         if (mSmallWindowSwipe != null) {
-            if (mSmallWindowSettling) endRunningWindowAnim(true);
+            if (mSmallWindowSettling) finishRunningWindowAnim(RunningWindowAnim::cancel);
             clearSmallWindowSwipe();
         }
         mSplitTaskFromSwipe = -1;
@@ -2857,9 +2847,10 @@ public abstract class AbsSwipeUpHandler<
             mTaskAnimationManager.setLiveTileCleanUpHandler(null);
         }
         mInputConsumerProxy.unregisterOnTouchDownCallback();
-        endRunningWindowAnim(mCanceled
+        boolean cancelled = mCanceled
                 || mStateCallback.hasStates(STATE_GESTURE_CANCELLED)
-                || mStateCallback.hasStates(STATE_FINISH_WITH_NO_END));
+                || mStateCallback.hasStates(STATE_FINISH_WITH_NO_END);
+        finishRunningWindowAnim(cancelled ? RunningWindowAnim::cancel : RunningWindowAnim::end);
 
         if (mGestureEndCallback != null) {
             mGestureEndCallback.run();

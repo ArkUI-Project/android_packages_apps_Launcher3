@@ -43,6 +43,7 @@ import com.android.launcher3.anim.PendingAnimation;
 import com.android.launcher3.logging.FileLog;
 import com.android.launcher3.touch.PagedOrientationHandler;
 import com.android.launcher3.views.ClipIconView;
+import com.android.launcher3.views.FloatingIconView;
 import com.android.quickstep.RemoteTargetGluer.RemoteTargetHandle;
 import com.android.quickstep.orientation.RecentsPagedOrientationHandler;
 import com.android.quickstep.util.AnimatorControllerWithResistance;
@@ -240,9 +241,9 @@ public abstract class SwipeUpAnimationLogic implements
 
         public void onCancel() { }
 
-        public void onAnimationContinuationStart(WindowAnimationSnapshot continuation) { }
-
-        public void onAnimationContinuationEnd() { }
+        public @Nullable FloatingIconView getClosingIcon() {
+            return null;
+        }
 
         /**
          * @param progress The progress of the animation to the home screen.
@@ -562,14 +563,8 @@ public abstract class SwipeUpAnimationLogic implements
                 mSnapshot = new WindowAnimationSnapshot(host, targets.getFirstAppTarget().leash,
                         mCropRect, mMotionState, SystemBarFollowAnimation.getSurface(targets,
                                 targets.getFirstAppTarget()));
-                windowAnimation.setOnCancelContinuation(() -> {
-                    mSnapshot.continueAnimation(windowAnimation, this::updateSnapshot);
-                    if (mSnapshot.isContinuing()) {
-                        mAnimationFactory.onAnimationContinuationStart(mSnapshot);
-                        mSnapshot.setOnCloseListener(
-                                mAnimationFactory::onAnimationContinuationEnd);
-                    }
-                });
+                windowAnimation.setOnCancelContinuation(() -> mSnapshot.continueAnimation(
+                        windowAnimation, this::updateSnapshot, mAnimationFactory.getClosingIcon()));
             } else {
                 mSnapshot = null;
             }
@@ -581,6 +576,8 @@ public abstract class SwipeUpAnimationLogic implements
                 mMotionState.setOnReplaced(() -> {
                     mLocalTransformParams.cancelPendingSurfaceTransactions();
                     if (mDeformation != null) mDeformation.close();
+                    FloatingIconView icon = mAnimationFactory.getClosingIcon();
+                    if (icon != null) icon.onWindowReplaced();
                 });
             }
         }
@@ -616,6 +613,7 @@ public abstract class SwipeUpAnimationLogic implements
         }
 
         private void updateSnapshot(RectF currentRect, float progress) {
+            if (mSnapshot == null || !mSnapshot.isContinuing()) return;
             float radius = updateHomeWindowGeometry(currentRect, progress);
             mSnapshotMatrix.setConcat(mWindowToHome, mMatrix);
             mSnapshot.update(mSnapshotMatrix, mCropRect, radius,
@@ -814,6 +812,11 @@ public abstract class SwipeUpAnimationLogic implements
 
         void cancel();
 
+        /** Launcher accepted Home and can finish the visual motion independently. */
+        default void handOff() {
+            cancel();
+        }
+
         static RunningWindowAnim wrap(Animator animator) {
             return new RunningWindowAnim() {
                 @Override
@@ -837,6 +840,11 @@ public abstract class SwipeUpAnimationLogic implements
 
                 @Override
                 public void cancel() {
+                    rectFSpringAnim.cancelWithoutContinuation();
+                }
+
+                @Override
+                public void handOff() {
                     rectFSpringAnim.cancel();
                 }
             };

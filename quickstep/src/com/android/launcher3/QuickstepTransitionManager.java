@@ -856,7 +856,7 @@ public class QuickstepTransitionManager implements OnDeviceProfileChangeListener
         final RemoteAnimationTarget target = openingTargets.getFirstAppTarget();
         final DesktopAnimationSettings motion = DesktopAnimationSettings.read(mLauncher);
         final AppWindowAnimationState.Session motionState = AppWindowAnimationState.beginOpening(
-                target, mDeviceProfile);
+                target, mDeviceProfile, FloatingIconView.getLandingTransform(v));
         final AppWindowAnimationState.Pose previous = motionState.previous;
         final int displayRotationChange = getRotationChange(appTargets);
         final int rotationChange = LandscapeAppAnimation.getOpeningCoordinateRotation(
@@ -921,6 +921,11 @@ public class QuickstepTransitionManager implements OnDeviceProfileChangeListener
         }
         final RectF openingStartRect = previous == null
                 ? new RectF(launcherIconBounds) : new RectF(previous.rect);
+        // A returning icon can rebound below its resting size. Preserve that first frame.
+        final float minOpenWidth = Math.max(1f,
+                Math.min(launcherIconBounds.width(), openingStartRect.width()));
+        final float minOpenHeight = Math.max(1f,
+                Math.min(launcherIconBounds.height(), openingStartRect.height()));
         final RectF openingEndRect = new RectF(windowTargetBounds);
         openingEndRect.offset(-dragLayerBounds[0], -dragLayerBounds[1]);
         final boolean directGeometry = landscapeRotation != 0f || previous != null
@@ -976,6 +981,7 @@ public class QuickstepTransitionManager implements OnDeviceProfileChangeListener
         motionState.setOnReplaced(() -> {
             surfaceApplier.cancelPendingTransactions();
             if (deformation != null) deformation.close();
+            if (!motionState.isGestureOwned()) floatingView.onWindowReplaced();
         });
         final Matrix windowToHome = new Matrix();
         windowToHome.setRotate(-90f * rotationChange);
@@ -1247,10 +1253,10 @@ public class QuickstepTransitionManager implements OnDeviceProfileChangeListener
                     float centerX = openX.value(elapsed, expansion);
                     float centerY = openY.value(elapsed, expansion);
                     float visibleWidth = Utilities.boundToRange(
-                            openWidth.value(elapsed, expansion), launcherIconBounds.width(),
+                            openWidth.value(elapsed, expansion), minOpenWidth,
                             openingEndRect.width());
                     float visibleHeight = Utilities.boundToRange(
-                            openHeight.value(elapsed), launcherIconBounds.height(),
+                            openHeight.value(elapsed), minOpenHeight,
                             openingEndRect.height());
                     floatingIconBounds.set(centerX - visibleWidth / 2f,
                             centerY - visibleHeight / 2f, centerX + visibleWidth / 2f,
@@ -1968,39 +1974,16 @@ public class QuickstepTransitionManager implements OnDeviceProfileChangeListener
         if (floatingIconView != null) {
             anim.addAnimatorListener(floatingIconView);
             floatingIconView.setOnTargetChangeListener(anim::onTargetPositionChanged);
-            floatingIconView.setFastFinishRunnable(animation::cancel);
-            FloatingIconView finalFloatingIconView = floatingIconView;
-
-            // We want the window alpha to be 0 once this threshold is met, so that the
-            // FloatingIconView can be seen morphing into the icon shape.
-            final float windowAlphaThreshold = 1f - SHAPE_PROGRESS_DURATION;
+            floatingIconView.setFastFinishRunnable(() -> {
+                animation.cancel();
+                // The workspace animator can finish before the icon spring.
+                anim.cancel();
+            });
 
             SpringAnimRunner runner = new SpringAnimRunner(targets, nonAppTargets, targetRect,
                     closingWindowStartRect, closingWindowOriginalRect, startWindowCornerRadius,
-                    landscapeRotation, motion, motionState, startOpenness, true, anim) {
-                @Override
-                public void onUpdate(RectF currentRectF, float progress) {
-                    // We want the icon alpha to be 1 once this threshold is met, so that it can be
-                    // seen morphing into the icon shape. But before the threshold, we want to limit
-                    // the alpha to reduce the blur effect behind the window.
-                    float closeProgress = 1f - startOpenness * (1f - progress);
-                    float iconAlpha = 1f - motion.windowAlpha(closeProgress);
-                    finalFloatingIconView.update(iconAlpha, currentRectF, progress,
-                            windowAlphaThreshold, getCornerRadius(progress), false);
-                    finalFloatingIconView.setAppDeformation(motion.isIos
-                                    && landscapeRotation == 0f
-                                    ? IosWindowShape.amount(anim.getTimelineProgress(),
-                                            1f - closeProgress, false) : 0f,
-                            currentRectF);
-                    if (landscapeRotation != 0f) {
-                        finalFloatingIconView.setAppRotation(-landscapeRotation
-                                * (1f - motion.rotationProgress(closeProgress)),
-                                currentRectF);
-                    }
-
-                    super.onUpdate(currentRectF, progress);
-                }
-            };
+                    landscapeRotation, motion, motionState, startOpenness, true, anim,
+                    floatingIconView);
             anim.addOnUpdateListener(runner);
             anim.addAnimatorListener(runner);
         } else if (floatingWidget != null) {
@@ -2012,7 +1995,7 @@ public class QuickstepTransitionManager implements OnDeviceProfileChangeListener
             FloatingWidgetView finalFloatingWidget = floatingWidget;
             SpringAnimRunner runner = new SpringAnimRunner(targets, nonAppTargets, targetRect,
                     closingWindowStartRect, closingWindowOriginalRect, startWindowCornerRadius,
-                    0f, motion, motionState, startOpenness, false, anim) {
+                    0f, motion, motionState, startOpenness, false, anim, null) {
                 @Override
                 public void onUpdate(RectF currentRectF, float progress) {
                     final float fallbackBackgroundAlpha =
@@ -2033,7 +2016,7 @@ public class QuickstepTransitionManager implements OnDeviceProfileChangeListener
             SpringAnimRunner runner = new SpringAnimRunner(
                     targets, nonAppTargets, targetRect, closingWindowStartRect, closingWindowOriginalRect,
                     startWindowCornerRadius, landscapeRotation, motion, motionState,
-                    startOpenness, true, anim);
+                    startOpenness, true, anim, null);
             anim.addOnUpdateListener(runner);
             anim.addAnimatorListener(runner);
         }
@@ -2225,7 +2208,7 @@ public class QuickstepTransitionManager implements OnDeviceProfileChangeListener
                                 onEndCallback.executeAllAndDestroy();
                             }
                         });
-                return new AlreadyStartedBackAnimState(onEndCallback);
+                return new AlreadyStartedBackAnimState(onEndCallback, runner::onAnimationCancelled);
             }
         }
 
@@ -2762,6 +2745,7 @@ public class QuickstepTransitionManager implements OnDeviceProfileChangeListener
         private final @Nullable WindowAnimationSnapshot mSnapshot;
         private final @Nullable IosWindowDeformation mDeformation;
         private final @Nullable RemoteAnimationTarget mSnapshotTarget;
+        private final @Nullable FloatingIconView mClosingIcon;
         private final Matrix mWindowToHome = new Matrix();
         private final Matrix mSnapshotMatrix = new Matrix();
 
@@ -2784,7 +2768,8 @@ public class QuickstepTransitionManager implements OnDeviceProfileChangeListener
                 Rect closingWindowStartRect, Rect closingWindowOriginalRect,
                 float startWindowCornerRadius, float landscapeRotation,
                 DesktopAnimationSettings motion, AppWindowAnimationState.Session motionState,
-                float startOpenness, boolean useMotion, RectFSpringAnim windowAnimation) {
+                float startOpenness, boolean useMotion, RectFSpringAnim windowAnimation,
+                @Nullable FloatingIconView closingIcon) {
             mAppTargets = appTargets;
             mTargets = new RemoteAnimationTargets(appTargets, new RemoteAnimationTarget[0],
                     nonAppTargets, MODE_CLOSING);
@@ -2793,6 +2778,7 @@ public class QuickstepTransitionManager implements OnDeviceProfileChangeListener
             mStartOpenness = startOpenness;
             mUseMotion = useMotion;
             mWindowAnimation = windowAnimation;
+            mClosingIcon = closingIcon;
             mLandscapeRotation = landscapeRotation;
             mStartRadius = startWindowCornerRadius;
             mEndRadius = Math.max(1, targetRect.width()) / 2f;
@@ -2853,7 +2839,8 @@ public class QuickstepTransitionManager implements OnDeviceProfileChangeListener
                                 mWindowOriginalBounds.height()), motionState,
                         SystemBarFollowAnimation.getSurface(mTargets, closingTarget));
                 windowAnimation.setOnCancelContinuation(() -> mSnapshot.continueAnimation(
-                        windowAnimation, (rect, progress) -> updateWindow(rect, progress, true)));
+                        windowAnimation, (rect, progress) -> updateWindow(rect, progress, true),
+                        mClosingIcon));
             } else {
                 mSnapshot = null;
             }
@@ -2865,6 +2852,7 @@ public class QuickstepTransitionManager implements OnDeviceProfileChangeListener
             motionState.setOnReplaced(() -> {
                 mSurfaceApplier.cancelPendingTransactions();
                 if (mDeformation != null) mDeformation.close();
+                if (mClosingIcon != null) mClosingIcon.onWindowReplaced();
             });
         }
 
@@ -2879,14 +2867,29 @@ public class QuickstepTransitionManager implements OnDeviceProfileChangeListener
         }
 
         private void updateWindow(RectF currentRectF, float progress, boolean snapshotOnly) {
-            if (!snapshotOnly && !mMotionState.isActive()) return;
+            if (snapshotOnly ? mSnapshot == null || !mSnapshot.isContinuing()
+                    : !mMotionState.isActive()) return;
             final float landscapeProgress = LandscapeAppAnimation.boundProgress(progress);
             final float closeProgress = 1f - mStartOpenness * (1f - landscapeProgress);
+            final float timeline = mWindowAnimation.getTimelineProgress();
+            final float windowAlpha = getWindowAlpha(closeProgress);
+            final float cornerRadius = getCornerRadius(progress);
+            // Live and snapshot frames share the same icon pose, including a reversed launch.
+            if (mClosingIcon != null) {
+                mClosingIcon.update(1f - windowAlpha, currentRectF, closeProgress,
+                        1f - SHAPE_PROGRESS_DURATION, cornerRadius, false, 0, timeline);
+                mClosingIcon.setAppDeformation(mMotion.isIos && mLandscapeRotation == 0f
+                        ? IosWindowShape.amount(timeline, 1f - closeProgress, false) : 0f,
+                        currentRectF);
+                if (mLandscapeRotation != 0f) {
+                    mClosingIcon.setAppRotation(-mLandscapeRotation
+                            * (1f - mMotion.rotationProgress(closeProgress)), currentRectF);
+                }
+            }
             if (!snapshotOnly) {
-                mMotionState.record(currentRectF, 1f - closeProgress, getCornerRadius(progress),
+                mMotionState.record(currentRectF, 1f - closeProgress, cornerRadius,
                         mVerticalCropAnchor);
-                mLauncher.getDepthController().setAppTransitionProgress(this,
-                        mWindowAnimation.getTimelineProgress());
+                mLauncher.getDepthController().setAppTransitionProgress(this, timeline);
             }
             SurfaceTransaction transaction = snapshotOnly ? null : new SurfaceTransaction();
             for (int i = mAppTargets.length - 1; i >= 0; i--) {
@@ -2942,24 +2945,21 @@ public class QuickstepTransitionManager implements OnDeviceProfileChangeListener
 
                     if (snapshotOnly) {
                         mSnapshotMatrix.setConcat(mWindowToHome, mMatrix);
-                        mSnapshot.update(mSnapshotMatrix, mTmpRect,
-                                getCornerRadius(progress) / scale, getWindowAlpha(closeProgress),
-                                currentRectF, 1f - closeProgress, getCornerRadius(progress),
+                        mSnapshot.update(mSnapshotMatrix, mTmpRect, cornerRadius / scale,
+                                windowAlpha, currentRectF, 1f - closeProgress, cornerRadius,
                                 mVerticalCropAnchor);
                     } else {
                         float deformationAlpha = 0f;
                         if (mDeformation != null) {
                             mSnapshotMatrix.setConcat(mWindowToHome, mMatrix);
                             deformationAlpha = mDeformation.update(mSnapshotMatrix, mTmpRect,
-                                    getCornerRadius(progress) / scale,
-                                    getWindowAlpha(closeProgress), currentRectF,
-                                    mWindowAnimation.getTimelineProgress(),
+                                    cornerRadius / scale, windowAlpha, currentRectF, timeline,
                                     1f - closeProgress, false);
                         }
                         builder.setMatrix(mMatrix)
                                 .setWindowCrop(mTmpRect)
-                                .setAlpha(getWindowAlpha(closeProgress) * (1f - deformationAlpha))
-                                .setCornerRadius(getCornerRadius(progress) / scale);
+                                .setAlpha(windowAlpha * (1f - deformationAlpha))
+                                .setCornerRadius(cornerRadius / scale);
                     }
                 } else if (target.mode == MODE_OPENING) {
                     mMatrix.setTranslate(mTmpPos.x, mTmpPos.y);

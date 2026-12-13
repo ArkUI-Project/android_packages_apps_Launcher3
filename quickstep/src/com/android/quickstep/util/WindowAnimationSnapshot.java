@@ -61,7 +61,7 @@ public final class WindowAnimationSnapshot extends Drawable
     private @Nullable ScreenCaptureInternal.ScreenCaptureListener mCaptureListener;
     private boolean mClosed;
     private boolean mPausedForGesture;
-    private @Nullable Runnable mOnCloseListener;
+    private boolean mCaptureFailed;
     private final Runnable mTimeout = this::close;
 
     public WindowAnimationSnapshot(View host, SurfaceControl leash, Rect captureBounds,
@@ -78,16 +78,19 @@ public final class WindowAnimationSnapshot extends Drawable
         mDrawBounds = new RectF(captureBounds);
         mSession = session;
         setBounds(0, 0, mHostWidth, mHostHeight);
-        if (!ValueAnimator.areAnimatorsEnabled() || !host.isAttachedToWindow()
-                || !leash.isValid() || captureBounds.isEmpty()) {
+        if (!ValueAnimator.areAnimatorsEnabled() || !host.isAttachedToWindow()) {
             mClosed = true;
+            return;
+        }
+        if (!leash.isValid() || captureBounds.isEmpty()) {
+            mCaptureFailed = true;
             return;
         }
         mCaptureReply = (buffer, status) -> MAIN_EXECUTOR.execute(() -> {
             mCaptureReply = null;
             mCaptureListener = null;
             if (buffer == null) {
-                close();
+                onCaptureFailed();
                 return;
             }
             try {
@@ -97,7 +100,7 @@ public final class WindowAnimationSnapshot extends Drawable
             } finally {
                 if (buffer.getHardwareBuffer() != null) buffer.getHardwareBuffer().close();
             }
-            if (mBitmap == null) close();
+            if (mBitmap == null) onCaptureFailed();
             else startContinuation();
         });
         mCaptureListener = new ScreenCaptureInternal.ScreenCaptureListener(mCaptureReply);
@@ -112,20 +115,31 @@ public final class WindowAnimationSnapshot extends Drawable
                             .setExcludeLayers(liveStatusBar == null ? null
                                     : new SurfaceControl[] {liveStatusBar}).build(),
                     mCaptureListener);
-            if (status != 0) close();
+            if (status != 0) onCaptureFailed();
         } catch (IllegalArgumentException | SecurityException e) {
             // The live task may have disappeared while Shell was handing it over.
-            close();
+            onCaptureFailed();
         }
     }
 
+    private void onCaptureFailed() {
+        // A closing icon can still finish its own motion without app pixels.
+        mCaptureFailed = true;
+        if (mAnimator != null && mIcon == null) close();
+    }
+
     public void continueAnimation(RectFSpringAnim source,
-            RectFSpringAnim.OnUpdateListener update) {
-        continueAnimation(source.createContinuation(update), 0L);
+            RectFSpringAnim.OnUpdateListener update, @Nullable FloatingIconView icon) {
+        continueAnimation(source.createContinuation(update), 0L, icon);
     }
 
     public void continueAnimation(@Nullable ValueAnimator tail, long playTime) {
-        if (mClosed || !mSession.isActive()
+        continueAnimation(tail, playTime, null);
+    }
+
+    private void continueAnimation(@Nullable ValueAnimator tail, long playTime,
+            @Nullable FloatingIconView icon) {
+        if (mClosed || (mCaptureFailed && icon == null) || !mSession.isActive()
                 || !mHost.isAttachedToWindow() || !mHost.isShown()
                 || mHost.getWidth() != mHostWidth || mHost.getHeight() != mHostHeight
                 || tail == null || playTime >= tail.getDuration()) {
@@ -140,6 +154,9 @@ public final class WindowAnimationSnapshot extends Drawable
         }
         mSession = continuation;
         mAnimator = tail;
+        // setCurrentPlayTime dispatches an update synchronously. Transfer the icon first.
+        mIcon = icon;
+        if (icon != null) icon.startAnimationContinuation(mHost);
         mContinuationTime = SystemClock.uptimeMillis();
         mContinuationPlayTime = playTime;
         while (sRunning.size() >= MAX_RUNNING) sRunning.get(0).close();
@@ -157,15 +174,17 @@ public final class WindowAnimationSnapshot extends Drawable
                 close();
             }
         });
-        // Initialize the held frame even if a gesture pauses us before capture completes.
-        tail.setCurrentPlayTime(playTime);
-        // Capture may still be in flight when the next interaction cancels the live window.
-        // Own the tail immediately, then catch up its clock when the bitmap arrives.
-        startContinuation();
+        if (mIcon == null && mBitmap == null) {
+            // Initialize the held frame in case a gesture pauses us before capture completes.
+            tail.setCurrentPlayTime(playTime);
+        } else {
+            // Keep the icon moving even while a capture is in flight.
+            startContinuation();
+        }
     }
 
     private void startContinuation() {
-        if (mClosed || mPausedForGesture || mBitmap == null
+        if (mClosed || mPausedForGesture || (mBitmap == null && mIcon == null)
                 || mAnimator == null || mAnimator.isStarted()) return;
         float durationScale = ValueAnimator.getDurationScale();
         if (!mSession.isActive() || durationScale <= 0f) {
@@ -215,20 +234,6 @@ public final class WindowAnimationSnapshot extends Drawable
         return !mClosed && mAnimator != null;
     }
 
-    /** Keep the icon and its app below newer window snapshots in the same draw order. */
-    public void attachIcon(FloatingIconView icon) {
-        if (!isContinuing()) return;
-        mIcon = icon;
-        icon.startAnimationContinuation(mHost);
-        invalidateSelf();
-    }
-
-    /** Release any icon paired with this tail on completion, replacement, or capture failure. */
-    public void setOnCloseListener(Runnable listener) {
-        if (mClosed) listener.run();
-        else mOnCloseListener = listener;
-    }
-
     public void onSourceFinished() {
         if (!isContinuing()) close();
     }
@@ -249,16 +254,15 @@ public final class WindowAnimationSnapshot extends Drawable
         // Dropping the hardware bitmap releases our reference without recycling a buffer
         // which RenderThread may still be reading from the preceding frame.
         mBitmap = null;
+        FloatingIconView icon = mIcon;
         mIcon = null;
-        final Runnable onClose = mOnCloseListener;
-        mOnCloseListener = null;
-        if (onClose != null) onClose.run();
+        if (icon != null) icon.endAnimationContinuation();
     }
 
     @Override
     public void draw(Canvas canvas) {
         if (!isContinuing()) return;
-        if (mBitmap != null) {
+        if (mBitmap != null && mPaint.getAlpha() != 0) {
             int save = canvas.save();
             canvas.concat(mMatrix);
             canvas.clipPath(mClip);

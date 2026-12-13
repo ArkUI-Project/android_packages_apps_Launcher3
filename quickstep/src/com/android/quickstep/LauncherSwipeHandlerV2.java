@@ -57,7 +57,6 @@ import com.android.quickstep.util.LandscapeAppAnimation;
 import com.android.quickstep.util.RectFSpringAnim;
 import com.android.quickstep.util.ScalingWorkspaceRevealAnim;
 import com.android.quickstep.util.TaskViewSimulator;
-import com.android.quickstep.util.WindowAnimationSnapshot;
 import com.android.quickstep.views.FloatingWidgetView;
 import com.android.quickstep.views.RecentsView;
 import com.android.quickstep.views.TaskView;
@@ -207,13 +206,8 @@ public class LauncherSwipeHandlerV2 extends AbsSwipeUpHandler<
             }
 
             @Override
-            public void onAnimationContinuationStart(WindowAnimationSnapshot continuation) {
-                continuation.attachIcon(floatingIconView);
-            }
-
-            @Override
-            public void onAnimationContinuationEnd() {
-                floatingIconView.endAnimationContinuation();
+            public FloatingIconView getClosingIcon() {
+                return floatingIconView;
             }
 
             @Override
@@ -229,7 +223,7 @@ public class LauncherSwipeHandlerV2 extends AbsSwipeUpHandler<
                         ? 1f - mMotion.windowAlpha(progress)
                         : Interpolators.clampToProgress(progress, 0f, windowAlphaThreshold);
                 floatingIconView.update(iconAlpha, currentRect, progress, windowAlphaThreshold,
-                        radius, false, overlayAlpha);
+                        radius, false, overlayAlpha, mSiblingAnimation.getTimelineProgress());
                 floatingIconView.setAppDeformation(mMotion.isIos && mLandscapeRotation == 0f
                                 ? IosWindowShape.amount(mSiblingAnimation.getTimelineProgress(),
                                         1f - progress, false) : 0f,
@@ -406,7 +400,9 @@ public class LauncherSwipeHandlerV2 extends AbsSwipeUpHandler<
 
         @Override
         public void onCancel() {
-            mFloatingView.fastFinish();
+            // The spring dispatches onAnimationEnd to its icon immediately after onCancel.
+            // Recycling here would leave an end callback targeting a pooled view.
+            if (getClosingIcon() == null) mFloatingView.fastFinish();
         }
     }
 

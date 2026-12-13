@@ -44,8 +44,10 @@ public final class AppWindowAnimationState {
 
         Pose(Pose other) {
             rect.set(other.rect);
-            velocity.set(other.velocity);
-            sizeVelocity.set(other.sizeVelocity);
+            if (SystemClock.uptimeMillis() - other.time < 100) {
+                velocity.set(other.velocity);
+                sizeVelocity.set(other.sizeVelocity);
+            }
             openness = other.openness;
             cornerRadius = other.cornerRadius;
             appRotation = other.appRotation;
@@ -272,6 +274,9 @@ public final class AppWindowAnimationState {
                         (rect.centerY() - mPose.rect.centerY()) / dt);
                 mPose.sizeVelocity.set((rect.width() - mPose.rect.width()) / dt,
                         (rect.height() - mPose.rect.height()) / dt);
+            } else if (dt >= 100) {
+                mPose.velocity.set(0f, 0f);
+                mPose.sizeVelocity.set(0f, 0f);
             }
             mInitialContinuationFrame = false;
             mPose.rect.set(rect);
@@ -285,6 +290,11 @@ public final class AppWindowAnimationState {
         public void cancel() {
             mCancelled = true;
             retireVisuals();
+            // A successful handoff already installed its own session. A cancelled return
+            // with no visual left must not seed the next launch from a phantom window.
+            if (mOpeningTaskInfo == null && sSessions.get(mTaskId) == this) {
+                sSessions.remove(mTaskId);
+            }
         }
 
         private void retireVisuals() {
@@ -353,10 +363,27 @@ public final class AppWindowAnimationState {
         return new Session(taskId, profile);
     }
 
-    /** Register the actual opening task before the foreground-task cache catches up. */
     public static Session beginOpening(@Nullable RemoteAnimationTarget target,
             DeviceProfile profile) {
+        return beginOpening(target, profile, null);
+    }
+
+    /** Register the actual opening task before the foreground-task cache catches up. */
+    public static Session beginOpening(@Nullable RemoteAnimationTarget target,
+            DeviceProfile profile, @Nullable Matrix landingToHome) {
         Session session = begin(target == null ? -1 : target.taskId, profile);
+        Pose pose = session.previous;
+        if (pose != null && landingToHome != null && pose.openness == 0f) {
+            // Once the icon landed, the workspace may have moved independently of the spring.
+            landingToHome.mapRect(pose.rect);
+            pose.cornerRadius = landingToHome.mapRadius(pose.cornerRadius);
+            float[] velocity = {pose.velocity.x, pose.velocity.y,
+                    pose.sizeVelocity.x, pose.sizeVelocity.y};
+            landingToHome.mapVectors(velocity);
+            pose.velocity.set(velocity[0], velocity[1]);
+            pose.sizeVelocity.set(velocity[2], velocity[3]);
+            session.copyPose(pose);
+        }
         if (target != null && target.taskInfo != null && !target.isTranslucent
                 && target.taskInfo.getActivityType() == ACTIVITY_TYPE_STANDARD
                 && target.taskInfo.getWindowingMode() == WINDOWING_MODE_FULLSCREEN) {

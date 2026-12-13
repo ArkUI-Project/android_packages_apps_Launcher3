@@ -34,6 +34,9 @@ interface BackAnimState {
     fun applyToAnimationResult(result: AnimationResult, c: Context)
 
     fun start(stateManager: StateManager<LauncherState, Launcher>)
+
+    /** Shell aborted the transition. No visual continuation should outlive it. */
+    fun cancel()
 }
 
 class AnimatorBackState(private val springAnim: RectFSpringAnim?, private val anim: AnimatorSet?) :
@@ -69,9 +72,17 @@ class AnimatorBackState(private val springAnim: RectFSpringAnim?, private val an
         }
         anim?.start()
     }
+
+    override fun cancel() {
+        springAnim?.cancelWithoutContinuation()
+        anim?.cancel()
+    }
 }
 
-class AlreadyStartedBackAnimState(private val onEndCallback: RunnableList) : BackAnimState {
+class AlreadyStartedBackAnimState(
+    private val onEndCallback: RunnableList,
+    private val onCancel: Runnable,
+) : BackAnimState {
 
     override fun addOnAnimCompleteCallback(r: Runnable) {
         onEndCallback.add(r)
@@ -82,4 +93,6 @@ class AlreadyStartedBackAnimState(private val onEndCallback: RunnableList) : Bac
     }
 
     override fun start(stateManager: StateManager<LauncherState, Launcher>) {}
+
+    override fun cancel() = onCancel.run()
 }
