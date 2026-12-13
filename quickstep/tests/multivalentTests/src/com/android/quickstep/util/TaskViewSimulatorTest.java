@@ -27,6 +27,7 @@ import static org.mockito.Mockito.when;
 import android.app.ActivityManager.RunningTaskInfo;
 import android.content.Context;
 import android.content.res.Configuration;
+import android.graphics.Matrix;
 import android.graphics.Point;
 import android.graphics.Rect;
 import android.graphics.RectF;
@@ -168,6 +169,24 @@ public class TaskViewSimulatorTest {
                 .withDensityDpi(420)
                 .withInsets(new Rect(0, 80, 0, 120))
                 .verifyClosingSnapshotIsNotOpening();
+    }
+
+    @Test
+    public void cancelledReturn_doesNotSeedNextLaunch() {
+        new TaskMatrixVerifier()
+                .withLauncherSize(1200, 2450)
+                .withDensityDpi(420)
+                .withInsets(new Rect(0, 80, 0, 120))
+                .verifyCancelledReturn();
+    }
+
+    @Test
+    public void reopenLandedIcon_usesScrolledAndScaledPage() {
+        new TaskMatrixVerifier()
+                .withLauncherSize(1200, 2450)
+                .withDensityDpi(420)
+                .withInsets(new Rect(0, 80, 0, 120))
+                .verifyLandedIconHandoff();
     }
 
     private class TaskMatrixVerifier extends TransformParams {
@@ -333,6 +352,57 @@ public class TaskViewSimulatorTest {
             } finally {
                 if (continuation != null) continuation.finish();
                 closing.finish();
+            }
+        }
+
+        void verifyCancelledReturn() {
+            createSimulator();
+            AppWindowAnimationState.Session closing =
+                    AppWindowAnimationState.begin(45, mDeviceProfile);
+            closing.record(new RectF(200, 400, 600, 1200), .5f, 24f);
+            closing.cancel();
+            closing.finish();
+            AppWindowAnimationState.Session next = AppWindowAnimationState.begin(45, mDeviceProfile);
+            try {
+                Assert.assertNull(next.previous);
+            } finally {
+                next.finish();
+            }
+        }
+
+        void verifyLandedIconHandoff() {
+            createSimulator();
+            RunningTaskInfo task = new RunningTaskInfo();
+            task.taskId = 46;
+            RemoteAnimationTarget target = new RemoteAnimationTarget(task.taskId,
+                    RemoteAnimationTarget.MODE_OPENING, new SurfaceControl(), false,
+                    new Rect(), mAppInsets, 0, new Point(), mAppBounds, mAppBounds,
+                    task.configuration.windowConfiguration, false, null, mAppBounds, task, false);
+            Matrix page = new Matrix();
+            page.setScale(.5f, .5f);
+            page.postTranslate(-20f, 50f);
+            AppWindowAnimationState.Session closing =
+                    AppWindowAnimationState.begin(task.taskId, mDeviceProfile);
+            AppWindowAnimationState.Session tail = null;
+            AppWindowAnimationState.Session opening = null;
+            int[] releases = {0};
+            try {
+                closing.record(new RectF(200, 400, 300, 500), 0f, 50f);
+                tail = closing.continueWith(() -> releases[0]++, () -> { });
+                Assert.assertNotNull(tail);
+                closing.cancel();
+                closing.finish();
+                Assert.assertTrue(tail.isActive());
+                opening = AppWindowAnimationState.beginOpening(target, mDeviceProfile, page);
+                Assert.assertEquals(1, releases[0]);
+                Assert.assertNotNull(opening.previous);
+                Assert.assertEquals(new RectF(80, 250, 130, 300), opening.previous.rect);
+                Assert.assertEquals(25f, opening.previous.cornerRadius, .001f);
+            } finally {
+                if (opening != null) opening.finish();
+                if (tail != null) tail.finish();
+                closing.finish();
+                target.leash.release();
             }
         }
 
