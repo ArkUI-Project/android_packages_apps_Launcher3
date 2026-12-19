@@ -20,6 +20,7 @@ import static android.view.Display.DEFAULT_DISPLAY;
 
 import static com.android.launcher3.util.Executors.MAIN_EXECUTOR;
 import static com.android.launcher3.util.NavigationMode.NO_BUTTON;
+import static com.android.quickstep.GestureState.GestureEndTarget.HOME;
 import static com.android.quickstep.GestureState.GestureEndTarget.RECENTS;
 import static com.android.quickstep.GestureState.STATE_END_TARGET_ANIMATION_FINISHED;
 import static com.android.quickstep.GestureState.STATE_RECENTS_ANIMATION_INITIALIZED;
@@ -235,7 +236,7 @@ public class TaskAnimationManager implements RecentsAnimationCallbacks.RecentsAn
                                 }));
             } else {
                 taskAnimationManager.finishRunningRecentsAnimation(
-                        /* toHome= */ false ,
+                        /* toHome= */ taskAnimationManager.isFinishingToHome(),
                         /* forceFinish= */ true,
                         /* forceFinishCb= */ () -> {
                             Log.d(TAG, "startRecentsAnimation - finishRunningRecentsAnimation "
@@ -613,6 +614,29 @@ public class TaskAnimationManager implements RecentsAnimationCallbacks.RecentsAn
      */
     public boolean isRecentsAnimationRunning() {
         return mController != null;
+    }
+
+    /**
+     * @return whether the active recents animation is committed to finishing on Home.
+     */
+    public boolean isFinishingToHome() {
+        return (mController != null && mController.getFinishTargetIsLauncher())
+                || (mLastGestureState != null && mLastGestureState.getEndTarget() == HOME);
+    }
+
+    /**
+     * Synchronously finishes an active Home-bound recents animation so an immediate app launch
+     * from Launcher cannot race ahead of it and restore a pausing task.
+     */
+    @UiThread
+    public void finishRunningHomeAnimationSync(@NonNull ActiveGestureLog.CompoundString reason) {
+        if (isRecentsAnimationRunning() && isFinishingToHome()) {
+            finishRunningRecentsAnimation(
+                    /* toHome= */ true,
+                    /* forceFinish= */ true,
+                    /* forceFinishCb= */ null,
+                    reason);
+        }
     }
 
     void onLauncherDestroyed() {

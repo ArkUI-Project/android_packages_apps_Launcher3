@@ -339,6 +339,7 @@ public abstract class AbsSwipeUpHandler<
     private boolean mSmallWindowHaptics;
     private boolean mSmallWindowWasDrawingLiveTile;
     private boolean mSmallWindowCommitted;
+    protected boolean mSkipScreenshotForHomeFinish;
     private int mSmallWindowReadyTarget;
     private int mSplitTaskFromSwipe = -1;
     private boolean mSmallWindowSettling;
@@ -1217,7 +1218,8 @@ public abstract class AbsSwipeUpHandler<
             // Provide a hint to WM the direction that we will be settling in case the animation
             // needs to be canceled
             mRecentsAnimationController.setWillFinishToHome(
-                    swipeUpThresholdPassed && getHomeTarget() == HOME);
+                    mGestureState.getEndTarget() == HOME
+                            || (swipeUpThresholdPassed && getHomeTarget() == HOME));
 
             if (mContainer == null) return;
             if (swipeUpThresholdPassed) {
@@ -1465,13 +1467,17 @@ public abstract class AbsSwipeUpHandler<
             finishRunningWindowAnim(RunningWindowAnim::end);
             return;
         }
-        if (mRunningWindowAnim == null) return;
-        finishRunningWindowAnim(RunningWindowAnim::handOff);
+        mSkipScreenshotForHomeFinish = true;
+        if (mRunningWindowAnim != null) {
+            finishRunningWindowAnim(RunningWindowAnim::handOff);
+        }
         // Cancelling the visual animation skips its success listener. Still finish the recents
-        // controller when Launcher consumes the interaction, or its live app leash stays visible.
+        // controller immediately when Launcher consumes the interaction, skipping async GPU
+        // screenshot capture so the user's app launch cannot race ahead of finish(toHome=true).
         if (mRecentsAnimationController != null && !mCanceled
                 && !mStateCallback.hasStates(STATE_HANDLER_INVALIDATED)) {
             mGestureState.setState(STATE_END_TARGET_ANIMATION_FINISHED);
+            setScreenshotCapturedState();
         }
     }
 
@@ -1497,8 +1503,10 @@ public abstract class AbsSwipeUpHandler<
 
         switch (endTarget) {
             case HOME:
-                // Early detach the nav bar if endTarget is determined as HOME
+                // Early detach the nav bar and inform WM Shell that this gesture committed to
+                // Home so any interrupting launch never restores the pausing app as returningToApp.
                 if (mRecentsAnimationController != null) {
+                    mRecentsAnimationController.setWillFinishToHome(true);
                     mRecentsAnimationController.detachNavigationBarFromApp(true);
                 }
                 break;
@@ -2923,9 +2931,10 @@ public abstract class AbsSwipeUpHandler<
     }
 
     protected void switchToScreenshot() {
-        if (mSmallWindowCommitted) {
-            // Shell keeps the live app through its synchronized resize. An unused task snapshot
-            // here only stalls the handoff with a GPU readback after the release animation.
+        if (mSmallWindowCommitted || mSkipScreenshotForHomeFinish) {
+            // Shell keeps the live app through its synchronized resize, or the user already
+            // interrupted a return-to-home animation to interact with Launcher. Skip GPU readback
+            // so the recents controller finishes to Home before the next app launch arrives.
             setScreenshotCapturedState();
             return;
         }
@@ -3422,8 +3431,11 @@ public abstract class AbsSwipeUpHandler<
             Runnable onFinishComplete, ActiveGestureLog.CompoundString failureReason) {
         ActiveGestureProtoLogProxy.logOnInvalidTasksAppeared(failureReason);
         if (mRecentsAnimationController != null) {
+            // When returning to Home, finish to Home so WM Shell cleans up pausing tasks instead
+            // of treating the interruption as returningToApp and reordering the previous task on top.
+            boolean toHome = mGestureState.getEndTarget() == HOME;
             mRecentsAnimationController.finish(
-                    /* toHome= */ false,
+                    toHome,
                     onFinishComplete,
                     new ActiveGestureLog.CompoundString(
                             "AbsSwipeUpHandler.onInvalidTasksAppeared"));

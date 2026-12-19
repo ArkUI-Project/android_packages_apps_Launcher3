@@ -161,10 +161,10 @@ public class InputConsumerProxy {
     }
 
     private void initInputConsumerIfNeeded(boolean isFromTouchDown) {
+        if (isFromTouchDown && mOnTouchDownCallback != null) {
+            mOnTouchDownCallback.run();
+        }
         if (mInputConsumer == null) {
-            if (isFromTouchDown && mOnTouchDownCallback != null) {
-                mOnTouchDownCallback.run();
-            }
             mInputConsumer = mConsumerSupplier.get();
             mConsumerSupplier = null;
         }

@@ -372,10 +372,11 @@ public class LauncherSwipeHandlerV2 extends AbsSwipeUpHandler<
         if (mRecentsView != null) {
             mRecentsView.cleanupRemoteTargets();
         }
-        mRecentsAnimationController.finish(
-                /* toHome= */true,
+        mRecentsAnimationController.finishController(
+                /* toHome= */ true,
                 callback,
                 /* sendUserLeaveHint= */ true,
+                /* forceFinish= */ mSkipScreenshotForHomeFinish,
                 /* reason= */ new ActiveGestureLog.CompoundString(
                         "LauncherSwipeHandlerV2.finishRecentsControllerToHome"));
     }

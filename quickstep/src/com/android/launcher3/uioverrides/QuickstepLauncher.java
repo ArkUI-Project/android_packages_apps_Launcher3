@@ -200,10 +200,12 @@ import com.android.quickstep.OverviewComponentObserver;
 import com.android.quickstep.OverviewComponentObserver.OverviewChangeListener;
 import com.android.quickstep.RecentsModel;
 import com.android.quickstep.SystemUiProxy;
+import com.android.quickstep.TaskAnimationManager;
 import com.android.quickstep.TaskUtils;
 import com.android.quickstep.TouchInteractionService.TISBinder;
 import com.android.quickstep.fallback.RecentsState;
 import com.android.quickstep.fallback.RecentsStateUtilsKt;
+import com.android.quickstep.util.ActiveGestureLog;
 import com.android.quickstep.util.ActiveGestureProtoLogProxy;
 import com.android.quickstep.util.AnimUtils;
 import com.android.quickstep.util.AsyncClockEventDelegate;
@@ -464,6 +466,13 @@ public class QuickstepLauncher extends Launcher implements RecentsViewContainer,
     public RunnableList startActivitySafely(View v, Intent intent, ItemInfo item) {
         final long launchId = ++mActivityLaunchId;
         if (mUnlockAnimationController != null) mUnlockAnimationController.finish();
+        TaskAnimationManager taskAnimationManager = TaskAnimationManager.REPOSITORY_INSTANCE
+                .get(this).get(getDisplayId());
+        if (taskAnimationManager != null) {
+            taskAnimationManager.finishRunningHomeAnimationSync(
+                    new ActiveGestureLog.CompoundString(
+                            "QuickstepLauncher.startActivitySafely: finish pending home return"));
+        }
         PredictionRowView<?> predictionRowView =
                 getAppsView().getFloatingHeaderView().findFixedRowByType(PredictionRowView.class);
         // Pause the prediction row updates until the transition (if it exists) ends.

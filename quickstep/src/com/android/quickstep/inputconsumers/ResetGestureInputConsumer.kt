@@ -38,7 +38,8 @@ class ResetGestureInputConsumer(
         ) {
             val tac = activityContextSupplier.get()
             taskAnimationManager.finishRunningRecentsAnimation(
-                /* toHome= */ tac != null && !tac.isInApp,
+                /* toHome= */ (tac != null && !tac.isInApp)
+                    || taskAnimationManager.isFinishingToHome,
                 /* reason= */ ActiveGestureLog.CompoundString(
                     "ResetGestureInputConsumer: recents animation started"
                 ),

@@ -543,7 +543,7 @@ public class OtherActivityInputConsumer extends ContextWrapper implements InputC
                     // animateToProgress so we have to manually finish here. In the case of
                     // ACTION_CANCEL, someone else may be doing something so finish synchronously.
                     mTaskAnimationManager.finishRunningRecentsAnimation(
-                            /* toHome= */ false,
+                            /* toHome= */ mTaskAnimationManager.isFinishingToHome(),
                             /* forceFinish= */ isCanceled,
                             mForceFinishRecentsTransitionCallback,
                             /* reason= */ new ActiveGestureLog.CompoundString(
