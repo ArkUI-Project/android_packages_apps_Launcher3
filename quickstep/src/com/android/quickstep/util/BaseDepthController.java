@@ -481,7 +481,12 @@ public class BaseDepthController {
                 + " mCurrentBlur: " + mCurrentBlur
                 + " mLauncher.getDepthBlurTargets(): " + mLauncher.getDepthBlurTargets());
         List<View> targets = mLauncher.getDepthBlurTargets();
-        for (int i = 0; i < targets.size(); i++) targets.get(i).setRenderEffect(effect);
+        final boolean blurred = effect != null;
+        for (int i = 0; i < targets.size(); i++) {
+            View target = targets.get(i);
+            target.setRenderEffect(effect);
+            LiveFrostedBackdrop.setTargetDepthBlurred(target, blurred);
+        }
         return shouldBlurWorkspace || blurRadius > 0;
     }
 

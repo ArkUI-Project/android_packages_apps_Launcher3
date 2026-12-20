@@ -26,10 +26,21 @@ import android.view.WindowManager;
 import com.android.internal.graphics.drawable.BackgroundBlurDrawable;
 import com.android.launcher3.graphics.FrostedSurfaceDrawable;
 
+import java.util.WeakHashMap;
 import java.util.function.Consumer;
 
 /** SurfaceFlinger follows each card's RenderNode through desktop and drag animations. */
 public final class LiveFrostedBackdrop implements FrostedSurfaceDrawable.Backdrop {
+    private static final WeakHashMap<View, Boolean> sDepthBlurredViews = new WeakHashMap<>();
+
+    static void setTargetDepthBlurred(View target, boolean blurred) {
+        if (target == null) return;
+        if (blurred) {
+            sDepthBlurredViews.put(target, Boolean.TRUE);
+        } else {
+            sDepthBlurredViews.remove(target);
+        }
+    }
     private final View mOwner;
     private final WindowManager mWindowManager;
     private final BackgroundBlurDrawable mBlur;
@@ -109,11 +120,13 @@ public final class LiveFrostedBackdrop implements FrostedSurfaceDrawable.Backdro
 
     private boolean computeSuppressed() {
         if (!mOwner.isShown() || mOwner.getWindowVisibility() != View.VISIBLE) return true;
-        View view = mOwner;
-        while (true) {
-            if (view.getRenderEffect() != null) return true;
-            if (!(view.getParent() instanceof View)) break;
-            view = (View) view.getParent();
+        if (!sDepthBlurredViews.isEmpty()) {
+            View view = mOwner;
+            while (true) {
+                if (Boolean.TRUE.equals(sDepthBlurredViews.get(view))) return true;
+                if (!(view.getParent() instanceof View)) break;
+                view = (View) view.getParent();
+            }
         }
         return !mOwner.getGlobalVisibleRect(mVisibleRect);
     }
