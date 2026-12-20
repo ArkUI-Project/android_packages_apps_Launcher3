@@ -39,6 +39,9 @@ public class FrostedSurfaceDrawable extends GradientDrawable
     /** Quickstep supplies the platform compositor; SDK-only launcher variants use tonal fill. */
     public interface Backdrop {
         boolean isEnabled();
+        default boolean isSuppressed() {
+            return false;
+        }
         void draw(Canvas canvas, Rect bounds, float radius, float[] radii, int alpha);
         void hide();
         void close();
@@ -65,6 +68,7 @@ public class FrostedSurfaceDrawable extends GradientDrawable
     private int mSurfaceColor;
     private float mTintOpacity = 1f;
     private boolean mBlurred;
+    private boolean mSuppressed;
     private boolean mAdvancedMaterial;
     private float[] mRadii;
     private boolean mDisposed;
@@ -156,9 +160,15 @@ public class FrostedSurfaceDrawable extends GradientDrawable
                 : 242;
         super.setColor(ColorUtils.setAlphaComponent(mSurfaceColor,
                 Math.round(alpha * mTintOpacity)));
-        super.setStroke(Math.max(1, Math.round(mDensity * .5f)),
-                ColorUtils.setAlphaComponent(Color.WHITE,
-                        mBlurred && mAdvancedMaterial ? (dark ? 48 : 124) : (dark ? 28 : 72)));
+        if (mSuppressed) {
+            // Suppress the crisp glass rim when an ancestor (e.g. Workspace during Overview)
+            // applies a RenderEffect blur so no sharp outline floats over recents cards.
+            super.setStroke(0, Color.TRANSPARENT);
+        } else {
+            super.setStroke(Math.max(1, Math.round(mDensity * .5f)),
+                    ColorUtils.setAlphaComponent(Color.WHITE,
+                            mBlurred && mAdvancedMaterial ? (dark ? 48 : 124) : (dark ? 28 : 72)));
+        }
     }
 
     @Override
@@ -196,11 +206,13 @@ public class FrostedSurfaceDrawable extends GradientDrawable
         }
         boolean blurred = mBackdrop != null && mBackdrop.isEnabled()
                 && canvas.isHardwareAccelerated();
-        if (blurred != mBlurred) {
+        boolean suppressed = mBackdrop != null && mBackdrop.isSuppressed();
+        if (blurred != mBlurred || suppressed != mSuppressed) {
             mBlurred = blurred;
+            mSuppressed = suppressed;
             updateFill();
         }
-        if (blurred) {
+        if (blurred && !suppressed) {
             float radius = getShape() == OVAL ? getBounds().width() / 2f : getCornerRadius();
             mBackdrop.draw(canvas, getBounds(), radius, mRadii, getAlpha());
         } else if (mBackdrop != null) {
