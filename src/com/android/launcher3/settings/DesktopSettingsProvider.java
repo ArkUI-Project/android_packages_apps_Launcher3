@@ -74,6 +74,9 @@ public class DesktopSettingsProvider extends ContentProvider {
         // ContentProvider.call does not enforce the manifest read/write permissions for us.
         getContext().enforceCallingOrSelfPermission(WRITE_SECURE_SETTINGS,
                 "Changing home screen preferences requires system Settings access");
+        if ("get_animation_springs".equals(method)) {
+            return DesktopAnimationSettings.readSpringParameters(getContext());
+        }
         final boolean reset = "reset_animation_preferences".equals(method);
         final boolean writeIcons = "set_icon_preferences".equals(method);
         if (!"get_preferences".equals(method) && !"set_preference".equals(method)
@@ -124,6 +127,11 @@ public class DesktopSettingsProvider extends ContentProvider {
                     editor.putBoolean(key, (boolean) value);
                 }
                 if (!editor.commit()) return null;
+                if (reset || parameter != null) {
+                    getContext().getContentResolver().notifyChange(
+                            Uri.parse("content://" + BuildConfig.APPLICATION_ID + ".desktop_settings"),
+                            null);
+                }
             }
             return MAIN_EXECUTOR.submit(() -> {
                 if (write && validGrid) {

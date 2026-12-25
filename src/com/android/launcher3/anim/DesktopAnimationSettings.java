@@ -197,6 +197,18 @@ public final class DesktopAnimationSettings {
         return sSnapshot;
     }
 
+    /** Read the committed preset for system consumers on the provider's Binder thread. */
+    public static Bundle readSpringParameters(Context context) {
+        final DesktopAnimationSettings motion =
+                new DesktopAnimationSettings(preferences(context).getAll());
+        final Bundle springs = new Bundle();
+        springs.putFloat("position_stiffness", motion.positionStiffness);
+        springs.putFloat("position_damping", motion.positionDamping);
+        springs.putFloat("size_stiffness", motion.sizeStiffness);
+        springs.putFloat("size_damping", motion.sizeDamping);
+        return springs;
+    }
+
     public static SharedPreferences preferences(Context context) {
         return context.getSharedPreferences(LauncherFiles.SHARED_PREFERENCES_KEY,
                 Context.MODE_PRIVATE);
