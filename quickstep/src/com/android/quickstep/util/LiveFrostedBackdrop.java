@@ -26,10 +26,21 @@ import android.view.WindowManager;
 import com.android.internal.graphics.drawable.BackgroundBlurDrawable;
 import com.android.launcher3.graphics.FrostedSurfaceDrawable;
 
+import java.util.WeakHashMap;
 import java.util.function.Consumer;
 
 /** SurfaceFlinger follows each card's RenderNode through desktop and drag animations. */
 public final class LiveFrostedBackdrop implements FrostedSurfaceDrawable.Backdrop {
+    private static final WeakHashMap<View, Boolean> sDepthBlurredViews = new WeakHashMap<>();
+
+    static void setTargetDepthBlurred(View target, boolean blurred) {
+        if (target == null) return;
+        if (blurred) {
+            sDepthBlurredViews.put(target, Boolean.TRUE);
+        } else {
+            sDepthBlurredViews.remove(target);
+        }
+    }
     private final View mOwner;
     private final WindowManager mWindowManager;
     private final BackgroundBlurDrawable mBlur;
@@ -37,9 +48,11 @@ public final class LiveFrostedBackdrop implements FrostedSurfaceDrawable.Backdro
     private final Consumer<Boolean> mListener;
     private final ViewTreeObserver mObserver;
     private final ViewTreeObserver.OnPreDrawListener mPreDrawListener;
+    private final Rect mVisibleRect = new Rect();
     private boolean mEnabled;
     private boolean mClosed;
     private boolean mDrawn;
+    private boolean mSuppressed;
     private int mDrawableAlpha;
     private int mCompositeAlpha;
 
@@ -64,18 +77,28 @@ public final class LiveFrostedBackdrop implements FrostedSurfaceDrawable.Backdro
                 mListener);
         mObserver = owner.getViewTreeObserver();
         mPreDrawListener = () -> {
-            if (mDrawn && !mClosed) {
-                int alpha = compositeAlpha();
-                if (mCompositeAlpha != alpha) {
-                    mCompositeAlpha = alpha;
-                    if (alpha == 0) {
+            if (!mClosed) {
+                boolean suppressed = computeSuppressed();
+                if (suppressed != mSuppressed) {
+                    mSuppressed = suppressed;
+                    if (suppressed) {
+                        mCompositeAlpha = 0;
                         hideRegion();
-                    } else {
-                        showRegion(alpha);
-                        mBlur.setBounds(mBlur.getBounds());
                     }
-                    // Ancestor fades normally update RenderNodes without rerecording backgrounds.
                     mOwner.invalidate();
+                } else if (mDrawn && !suppressed) {
+                    int alpha = compositeAlpha();
+                    if (mCompositeAlpha != alpha) {
+                        mCompositeAlpha = alpha;
+                        if (alpha == 0) {
+                            hideRegion();
+                        } else {
+                            showRegion(alpha);
+                            mBlur.setBounds(mBlur.getBounds());
+                        }
+                        // Ancestor fades normally update RenderNodes without rerecording backgrounds.
+                        mOwner.invalidate();
+                    }
                 }
             }
             return true;
@@ -89,9 +112,35 @@ public final class LiveFrostedBackdrop implements FrostedSurfaceDrawable.Backdro
     }
 
     @Override
+    public boolean isSuppressed() {
+        if (mClosed) return true;
+        mSuppressed = computeSuppressed();
+        return mSuppressed;
+    }
+
+    private boolean computeSuppressed() {
+        if (!mOwner.isShown() || mOwner.getWindowVisibility() != View.VISIBLE) return true;
+        if (!sDepthBlurredViews.isEmpty()) {
+            View view = mOwner;
+            while (true) {
+                if (Boolean.TRUE.equals(sDepthBlurredViews.get(view))) return true;
+                if (!(view.getParent() instanceof View)) break;
+                view = (View) view.getParent();
+            }
+        }
+        return !mOwner.getGlobalVisibleRect(mVisibleRect);
+    }
+
+    @Override
     public void draw(Canvas canvas, Rect bounds, float radius, float[] radii, int alpha) {
         mDrawn = true;
         mDrawableAlpha = alpha;
+        mSuppressed = computeSuppressed();
+        if (mSuppressed) {
+            mCompositeAlpha = 0;
+            hideRegion();
+            return;
+        }
         mCompositeAlpha = compositeAlpha();
         if (mCompositeAlpha == 0) {
             hideRegion();

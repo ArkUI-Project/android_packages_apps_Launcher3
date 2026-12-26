@@ -17,10 +17,14 @@
 package com.android.launcher3.graphics;
 
 import android.content.Context;
+import android.database.ContentObserver;
 import android.graphics.Canvas;
 import android.graphics.Color;
 import android.graphics.Rect;
 import android.graphics.drawable.GradientDrawable;
+import android.os.Handler;
+import android.os.Looper;
+import android.provider.Settings;
 import android.view.View;
 import android.view.ViewTreeObserver;
 
@@ -35,6 +39,9 @@ public class FrostedSurfaceDrawable extends GradientDrawable
     /** Quickstep supplies the platform compositor; SDK-only launcher variants use tonal fill. */
     public interface Backdrop {
         boolean isEnabled();
+        default boolean isSuppressed() {
+            return false;
+        }
         void draw(Canvas canvas, Rect bounds, float radius, float[] radii, int alpha);
         void hide();
         void close();
@@ -43,6 +50,8 @@ public class FrostedSurfaceDrawable extends GradientDrawable
     public interface BackdropFactory {
         Backdrop create(View owner);
     }
+
+    private static final String ADVANCED_MATERIAL_SETTING = "arkui_advanced_material";
 
     private static BackdropFactory sBackdropFactory;
 
@@ -54,10 +63,13 @@ public class FrostedSurfaceDrawable extends GradientDrawable
         refreshThemeColor();
         return true;
     };
+    private ContentObserver mMaterialObserver;
     private Backdrop mBackdrop;
     private int mSurfaceColor;
     private float mTintOpacity = 1f;
     private boolean mBlurred;
+    private boolean mSuppressed;
+    private boolean mAdvancedMaterial;
     private float[] mRadii;
     private boolean mDisposed;
 
@@ -68,10 +80,14 @@ public class FrostedSurfaceDrawable extends GradientDrawable
     public FrostedSurfaceDrawable(View owner, int surfaceColor, float radius) {
         mOwner = owner;
         mDensity = owner.getResources().getDisplayMetrics().density;
+        mAdvancedMaterial = readAdvancedMaterial();
         setCornerRadius(radius);
         setColor(surfaceColor);
         owner.addOnAttachStateChangeListener(this);
-        if (owner.isAttachedToWindow()) attachBackdrop();
+        if (owner.isAttachedToWindow()) {
+            attachMaterialObserver();
+            attachBackdrop();
+        }
     }
 
     /** Uses the host's system theme even when the owner belongs to a RemoteViews provider. */
@@ -110,13 +126,49 @@ public class FrostedSurfaceDrawable extends GradientDrawable
         updateFill();
     }
 
+    private boolean readAdvancedMaterial() {
+        return Settings.Global.getInt(
+                mOwner.getContext().getContentResolver(), ADVANCED_MATERIAL_SETTING, 1) != 0;
+    }
+
+    private void attachMaterialObserver() {
+        if (mDisposed || mMaterialObserver != null) return;
+        boolean next = readAdvancedMaterial();
+        if (next != mAdvancedMaterial) {
+            mAdvancedMaterial = next;
+            updateFill();
+        }
+        mMaterialObserver = new ContentObserver(new Handler(Looper.getMainLooper())) {
+            @Override
+            public void onChange(boolean selfChange) {
+                boolean enabled = readAdvancedMaterial();
+                if (enabled != mAdvancedMaterial) {
+                    mAdvancedMaterial = enabled;
+                    updateFill();
+                    mOwner.invalidate();
+                }
+            }
+        };
+        mOwner.getContext().getContentResolver().registerContentObserver(
+                Settings.Global.getUriFor(ADVANCED_MATERIAL_SETTING), false, mMaterialObserver);
+    }
+
     private void updateFill() {
         boolean dark = ColorUtils.calculateLuminance(mSurfaceColor | 0xff000000) < .35;
-        int alpha = mBlurred ? (dark ? 184 : 156) : 242;
+        int alpha = mBlurred
+                ? (mAdvancedMaterial ? (dark ? 104 : 84) : (dark ? 184 : 156))
+                : 242;
         super.setColor(ColorUtils.setAlphaComponent(mSurfaceColor,
                 Math.round(alpha * mTintOpacity)));
-        super.setStroke(Math.max(1, Math.round(mDensity * .5f)),
-                ColorUtils.setAlphaComponent(Color.WHITE, dark ? 28 : 72));
+        if (mSuppressed) {
+            // Suppress the crisp glass rim when an ancestor (e.g. Workspace during Overview)
+            // applies a RenderEffect blur so no sharp outline floats over recents cards.
+            super.setStroke(0, Color.TRANSPARENT);
+        } else {
+            super.setStroke(Math.max(1, Math.round(mDensity * .5f)),
+                    ColorUtils.setAlphaComponent(Color.WHITE,
+                            mBlurred && mAdvancedMaterial ? (dark ? 48 : 124) : (dark ? 28 : 72)));
+        }
     }
 
     @Override
@@ -154,11 +206,13 @@ public class FrostedSurfaceDrawable extends GradientDrawable
         }
         boolean blurred = mBackdrop != null && mBackdrop.isEnabled()
                 && canvas.isHardwareAccelerated();
-        if (blurred != mBlurred) {
+        boolean suppressed = mBackdrop != null && mBackdrop.isSuppressed();
+        if (blurred != mBlurred || suppressed != mSuppressed) {
             mBlurred = blurred;
+            mSuppressed = suppressed;
             updateFill();
         }
-        if (blurred) {
+        if (blurred && !suppressed) {
             float radius = getShape() == OVAL ? getBounds().width() / 2f : getCornerRadius();
             mBackdrop.draw(canvas, getBounds(), radius, mRadii, getAlpha());
         } else if (mBackdrop != null) {
@@ -189,6 +243,7 @@ public class FrostedSurfaceDrawable extends GradientDrawable
     @Override
     public void onViewAttachedToWindow(View view) {
         attachThemeObserver();
+        attachMaterialObserver();
         attachBackdrop();
     }
 
@@ -198,6 +253,10 @@ public class FrostedSurfaceDrawable extends GradientDrawable
             mThemeObserver.removeOnPreDrawListener(mThemeListener);
         }
         mThemeObserver = null;
+        if (mMaterialObserver != null) {
+            mOwner.getContext().getContentResolver().unregisterContentObserver(mMaterialObserver);
+            mMaterialObserver = null;
+        }
         if (mBackdrop != null) {
             mBackdrop.close();
             mBackdrop = null;
