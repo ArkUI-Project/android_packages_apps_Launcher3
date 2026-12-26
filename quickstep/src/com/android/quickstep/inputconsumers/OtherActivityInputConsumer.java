@@ -109,6 +109,7 @@ public class OtherActivityInputConsumer extends ContextWrapper implements InputC
     private final boolean mIsDeferredDownTarget;
     private final boolean mIsDeferredDownDevice;
     private final boolean mDeferSystemBarFollow;
+    private final boolean mDeferAppLaunchHandoff;
     private final PointF mDownPos = new PointF();
     private final PointF mLastPos = new PointF();
     private int mActivePointerId = INVALID_POINTER_ID;
@@ -164,6 +165,8 @@ public class OtherActivityInputConsumer extends ContextWrapper implements InputC
 
         boolean continuingPreviousGesture = mTaskAnimationManager.isRecentsAnimationRunning();
         mIsDeferredDownTarget = !continuingPreviousGesture && isDeferredDownTarget;
+        mDeferAppLaunchHandoff = !continuingPreviousGesture
+                && gestureState.hasAppAnimationHandoff() && !gestureState.isTrackpadGesture();
         // A prepared recents transition already shows the animation-only navigation handle.
         // Wait for actual movement so a bottom-edge tap cannot reveal it. Keep active gesture
         // continuations immediate, since their app surface is already being animated.
@@ -620,7 +623,10 @@ public class OtherActivityInputConsumer extends ContextWrapper implements InputC
     }
 
     private boolean needDeferDown() {
-        return mIsDeferredDownTarget || mIsDeferredDownDevice || mDeferSystemBarFollow;
+        // A tap in the navigation region must not take ownership of a live app launch.
+        // Finishing an unclaimed recents animation goes back to the previous task.
+        return mIsDeferredDownTarget || mIsDeferredDownDevice || mDeferSystemBarFollow
+                || mDeferAppLaunchHandoff;
     }
 
     /**
