@@ -84,6 +84,8 @@ public class BaseDepthController {
     // b/291401432
     private static final String TAG = "BaseDepthController";
     private static final boolean DEBUG = false;
+    // Quantize dynamic blur radius updates to reduce SurfaceFlinger and RenderEffect churn.
+    private static final int BLUR_RADIUS_STEP_PX = 4;
 
     protected final QuickstepLauncher mLauncher;
     /** Property to set the depth for state transition. */
@@ -227,6 +229,13 @@ public class BaseDepthController {
         }
         mAppTransitionOwner = owner;
         mAppTransitionOpening = opening;
+        if (mMotion.disableAnimationBlur) {
+            mAppTransitionBlurStart = 0f;
+            mAppTransitionBlurEnd = 0f;
+            mAppTransitionBlur = 0f;
+            refreshAppTransitionBlur();
+            return;
+        }
         mAppTransitionBlurStart = continuing ? mAppTransitionBlur
                 : opening ? mStackedOverviewBlur : 1f;
         mAppTransitionBlurEnd = opening ? 1f : 0f;
@@ -235,7 +244,7 @@ public class BaseDepthController {
     }
 
     public void setAppTransitionProgress(Object owner, float progress) {
-        if (mAppTransitionOwner != owner) {
+        if (mAppTransitionOwner != owner || mMotion.disableAnimationBlur) {
             return;
         }
         final float blur = Utilities.mapRange(mMotion.blurProgress(progress,
@@ -259,7 +268,8 @@ public class BaseDepthController {
         mAppTransitionOwner = null;
         // On interruption retain this frame's blur for the next owner. If nothing takes over,
         // restore the current launcher state without snapping the background into focus.
-        if (mAppTransitionBlur == 0f) {
+        if (mAppTransitionBlur == 0f || mMotion.disableAnimationBlur) {
+            mAppTransitionBlur = 0f;
             refreshAppTransitionBlur();
             return;
         }
@@ -283,10 +293,8 @@ public class BaseDepthController {
     }
 
     public void setStackedOverviewBlur(float amount) {
-        amount = Utilities.boundToRange(amount, 0f, 1f);
-        if (amount > 0f && mStackedOverviewBlur == 0f) {
-            mMotion = DesktopAnimationSettings.read(mLauncher);
-        }
+        mMotion = DesktopAnimationSettings.read(mLauncher);
+        amount = mMotion.disableAnimationBlur ? 0f : Utilities.boundToRange(amount, 0f, 1f);
         if (mStackedOverviewBlur != amount) {
             mStackedOverviewBlur = amount;
             refreshAppTransitionBlur();
@@ -300,17 +308,31 @@ public class BaseDepthController {
 
     public void setFolderFocusBlur(Object owner, float progress) {
         if (mFolderFocusOwner != owner) return;
-        mFolderFocusBlur = Utilities.boundToRange(progress, 0f, 1f);
-        if (mFolderFocusBlur == 0f) mFolderFocusOwner = null;
+        mMotion = DesktopAnimationSettings.read(mLauncher);
+        final float next = mMotion.disableAnimationBlur ? 0f : Utilities.boundToRange(progress, 0f, 1f);
+        if (next == 0f) mFolderFocusOwner = null;
+        if (mFolderFocusBlur == next) return;
+        mFolderFocusBlur = next;
         refreshAppTransitionBlur();
     }
 
+    private static int quantizeBlurRadius(int radius, int maxRadius) {
+        if (radius <= 0) return 0;
+        if (maxRadius > 0 && radius >= maxRadius) return maxRadius;
+        final int quantized = ((radius + BLUR_RADIUS_STEP_PX / 2) / BLUR_RADIUS_STEP_PX)
+                * BLUR_RADIUS_STEP_PX;
+        return maxRadius > 0 ? Math.min(maxRadius, quantized) : quantized;
+    }
+
     private int getAppTransitionBlurRadius() {
-        return mCrossWindowBlursEnabled && BlurUtils.supportsBlursOnWindows()
-                ? Math.round(Math.max(mFolderFocusBlur,
-                        Math.max(mAppTransitionBlur, mStackedOverviewBlur))
-                        * Math.min(mMaxBlurRadius,
-                        Utilities.dpToPx(mMotion.blurRadius))) : 0;
+        if (mMotion.disableAnimationBlur || !mCrossWindowBlursEnabled
+                || !BlurUtils.supportsBlursOnWindows()) {
+            return 0;
+        }
+        final int maxRadius = Math.min(mMaxBlurRadius, Utilities.dpToPx(mMotion.blurRadius));
+        final int raw = Math.round(Math.max(mFolderFocusBlur,
+                Math.max(mAppTransitionBlur, mStackedOverviewBlur)) * maxRadius);
+        return quantizeBlurRadius(raw, maxRadius);
     }
 
     private void refreshAppTransitionBlur() {
@@ -332,6 +354,8 @@ public class BaseDepthController {
      */
     private void applyDepthAndBlur(@Nullable SurfaceTransaction surfaceTransaction,
             boolean applyImmediately, boolean skipSimilarBlur) {
+        mMotion = DesktopAnimationSettings.read(mLauncher);
+        final boolean disableAnimationBlur = mMotion.disableAnimationBlur;
         float depth = mDepth;
         IBinder windowToken = mLauncher.getRootView().getWindowToken();
         if (windowToken != null
@@ -367,20 +391,24 @@ public class BaseDepthController {
                         : mBaseSurface;
 
         int previousBlur = mCurrentBlur;
-        int newBlur = mCrossWindowBlursEnabled && !hasOpaqueBg && !mPauseBlurs ? (int) (blurAmount
-                * mMaxBlurRadius) : 0;
+        int maxAppBlur = getAppTransitionBlurRadius();
+        int newBlur = !disableAnimationBlur && mCrossWindowBlursEnabled && !hasOpaqueBg
+                && !mPauseBlurs
+                ? quantizeBlurRadius((int) (blurAmount * mMaxBlurRadius), mMaxBlurRadius) : 0;
         if (!hasOpaqueBg) {
             newBlur = mAppTransitionOwner != null || mAppBlurRecovery != null
                     || mStackedOverviewBlur > 0f
-                    ? getAppTransitionBlurRadius()
-                    : Math.max(newBlur, getAppTransitionBlurRadius());
+                    ? maxAppBlur
+                    : Math.max(newBlur, maxAppBlur);
         }
-        boolean wantsEarlyWakeUp = (blurAmount > 0 && blurAmount < 1)
+        boolean wantsEarlyWakeUp = (!disableAnimationBlur && blurAmount > 0 && blurAmount < 1)
                 || (newBlur > 0 && (mAppTransitionOwner != null || mAppBlurRecovery != null));
         if (skipSimilarBlur && surfaceTransaction == null && newBlur == previousBlur
                 && mLastBlurSurface == blurSurface && mLastSurfaceOpaque == isSurfaceOpaque
                 && wantsEarlyWakeUp == mInEarlyWakeUp) {
-            blurWorkspaceDepthTargets();
+            if (mWorkspaceBlurRadius != 0 || maxAppBlur != 0 || Flags.allAppsBlur()) {
+                blurWorkspaceDepthTargets();
+            }
             return;
         }
         mCurrentBlur = newBlur;
@@ -454,6 +482,18 @@ public class BaseDepthController {
     /** @return {@code true} if the workspace should be blurred. */
     @VisibleForTesting
     public boolean blurWorkspaceDepthTargets() {
+        if (mMotion.disableAnimationBlur) {
+            if (mWorkspaceBlurRadius != 0) {
+                mWorkspaceBlurRadius = 0;
+                List<View> targets = mLauncher.getDepthBlurTargets();
+                for (int i = 0; i < targets.size(); i++) {
+                    View target = targets.get(i);
+                    target.setRenderEffect(null);
+                    LiveFrostedBackdrop.setTargetDepthBlurred(target, false);
+                }
+            }
+            return false;
+        }
         if (!Flags.allAppsBlur() && mAppTransitionOwner == null && mAppBlurRecovery == null
                 && mStackedOverviewBlur == 0f && mFolderFocusBlur == 0f && mWorkspaceBlurRadius == 0) {
             return false;
@@ -464,8 +504,9 @@ public class BaseDepthController {
         // Only blur workspace if the current state wants to blur based on the target state.
         boolean shouldBlurWorkspace = Flags.allAppsBlur()
                 && stateManager.getCurrentStableState().shouldBlurWorkspace(targetState);
-        final int blurRadius = Math.max(shouldBlurWorkspace ? mCurrentBlur : 0,
-                getAppTransitionBlurRadius());
+        final int maxRadius = Math.max(mMaxBlurRadius, Utilities.dpToPx(mMotion.blurRadius));
+        final int blurRadius = quantizeBlurRadius(Math.max(shouldBlurWorkspace ? mCurrentBlur : 0,
+                getAppTransitionBlurRadius()), maxRadius);
         if (mWorkspaceBlurRadius == blurRadius) {
             return shouldBlurWorkspace || blurRadius > 0;
         }

@@ -62,7 +62,8 @@ public class DesktopSettingsProvider extends ContentProvider {
             Map.entry("pref_drawer_show_labels", true),
             Map.entry("pref_sleep_gesture", false),
             Map.entry("pref_landscape_app_animation", true),
-            Map.entry("pref_stacked_recents", true));
+            Map.entry("pref_stacked_recents", true),
+            Map.entry(DesktopAnimationSettings.DISABLE_ANIMATION_BLUR_KEY, false));
 
     @Override
     public boolean onCreate() {

@@ -19,6 +19,7 @@ import java.util.Map;
 /** One validated schema for the Settings bridge and immutable, per-animation motion snapshots. */
 public final class DesktopAnimationSettings {
     public static final String PREFIX = "pref_motion_";
+    public static final String DISABLE_ANIMATION_BLUR_KEY = "pref_disable_animation_blur";
     public static final int STYLE_CUSTOM = 0;
     public static final int STYLE_IOS = 1;
     public static final Parameter STYLE = new Parameter("style", STYLE_IOS, 0, 1, 1, "");
@@ -46,7 +47,7 @@ public final class DesktopAnimationSettings {
     // SharedPreferences keeps a weak listener reference; keep the listener for the process lifetime.
     private static final SharedPreferences.OnSharedPreferenceChangeListener sListener =
             (preferences, key) -> {
-                if (key == null || key.startsWith(PREFIX)) {
+                if (key == null || key.startsWith(PREFIX) || DISABLE_ANIMATION_BLUR_KEY.equals(key)) {
                     synchronized (DesktopAnimationSettings.class) {
                         sSnapshot = null;
                     }
@@ -108,6 +109,7 @@ public final class DesktopAnimationSettings {
     public final long openDuration, recentsDuration, homeDuration, iconFadeDuration, blurRecovery;
     public final long homeHeightDuration, homeWidthDuration, blurEnterDuration, swipeTargetFade;
     public final boolean isIos;
+    public final boolean disableAnimationBlur;
     public final float positionStiffness, positionDamping, sizeStiffness, sizeDamping;
     public final float rotationResponse, cornerStart, fadeStart, workspaceScale;
     public final float stackSpacing, stackScaleStep;
@@ -126,6 +128,7 @@ public final class DesktopAnimationSettings {
     }
 
     private DesktopAnimationSettings(Map<String, ?> prefs) {
+        disableAnimationBlur = Boolean.TRUE.equals(prefs.get(DISABLE_ANIMATION_BLUR_KEY));
         isIos = STYLE.read(prefs) == STYLE_IOS;
         if (isIos) {
             Map<String, Object> effective = new HashMap<>(prefs);
