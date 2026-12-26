@@ -4,6 +4,7 @@ package com.android.launcher3.views;
 import static com.android.launcher3.LauncherSettings.Favorites.CONTAINER_DESKTOP;
 import static com.android.launcher3.LauncherState.EDIT_MODE;
 import static com.android.launcher3.LauncherState.NORMAL;
+import static com.android.launcher3.anim.AnimatorListeners.forSuccessCallback;
 
 import android.content.Context;
 import android.content.Intent;
@@ -243,22 +244,32 @@ public final class HomeEditController implements StateHandler<LauncherState>, Dr
                 });
     }
 
-    private void runAction(View source, int action) {
-        mLauncher.getStateManager().goToState(NORMAL, false);
-        // The action button has detached; use the still-attached workspace as the launch anchor.
-        source = mLauncher.getWorkspace();
+    private void runAction(int action) {
+        var stateManager = mLauncher.getStateManager();
+        if (stateManager.getState() != EDIT_MODE || stateManager.getTargetState() == NORMAL) {
+            return;
+        }
+        if (action == 2) {
+            // Keep the edited workspace underneath the sheet. The open sheet hides the controls.
+            mLauncher.openWidgetPicker();
+            return;
+        }
+        stateManager.goToState(NORMAL, forSuccessCallback(() -> launchEditActivity(action)));
+    }
+
+    private void launchEditActivity(int action) {
         switch (action) {
-            case 0 -> OptionsPopupView.startWallpaperPicker(source);
+            case 0 -> OptionsPopupView.startWallpaperPicker(mLauncher, null);
             case 1 -> {
                 Bundle args = new Bundle();
                 args.putBoolean("effects", true);
                 Intent intent = new Intent().setClassName("com.android.settings",
                         "com.android.settings.Settings$ArkuiDepthWallpaperSettingsActivity")
                         .putExtra(":settings:show_fragment_args", args);
-                mLauncher.startActivitySafely(source, intent, OptionsPopupView.placeholderInfo(intent));
+                mLauncher.startActivitySafely(null, intent,
+                        OptionsPopupView.placeholderInfo(intent));
             }
-            case 2 -> mLauncher.openWidgetPicker();
-            case 3 -> OptionsPopupView.startSettings(source);
+            case 3 -> OptionsPopupView.startSettings(mLauncher);
         }
     }
 
@@ -398,7 +409,7 @@ public final class HomeEditController implements StateHandler<LauncherState>, Dr
             for (int i = 0; i < labels.length; i++) {
                 final int action = i;
                 EditAction actionButton = new EditAction(labels[i], icons[i], containers[i], foregrounds[i]);
-                actionButton.setOnClickListener(v -> runAction(v, action));
+                actionButton.setOnClickListener(v -> runAction(action));
                 if (i == 2) actionButton.setEnabled(Utilities.isWorkspaceEditAllowed(mLauncher));
                 LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(0, -2, 1);
                 if (i > 0) params.setMarginStart(dp(4));

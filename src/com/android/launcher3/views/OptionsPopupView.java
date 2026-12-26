@@ -258,8 +258,11 @@ public class OptionsPopupView<T extends Context & ActivityContext> extends Arrow
     }
 
     public static boolean startSettings(View view) {
+        return startSettings(Launcher.getLauncher(view.getContext()));
+    }
+
+    static boolean startSettings(Launcher launcher) {
         TestLogging.recordEvent(TestProtocol.SEQUENCE_MAIN, "start: startSettings");
-        Launcher launcher = Launcher.getLauncher(view.getContext());
         launcher.startActivity(new Intent(Intent.ACTION_APPLICATION_PREFERENCES)
                 .setPackage(launcher.getPackageName())
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TASK));
@@ -271,7 +274,10 @@ public class OptionsPopupView<T extends Context & ActivityContext> extends Arrow
      * on the home screen.
      */
     public static boolean startWallpaperPicker(View v) {
-        Launcher launcher = Launcher.getLauncher(v.getContext());
+        return startWallpaperPicker(Launcher.getLauncher(v.getContext()), v);
+    }
+
+    static boolean startWallpaperPicker(Launcher launcher, @Nullable View source) {
         if (!Utilities.isWallpaperAllowed(launcher)) {
             String message = launcher.getStringCache() != null
                     ? launcher.getStringCache().disabledByAdminMessage
@@ -289,7 +295,7 @@ public class OptionsPopupView<T extends Context & ActivityContext> extends Arrow
         if (!TextUtils.isEmpty(pickerPackage)) {
             intent.setPackage(pickerPackage);
         }
-        return launcher.startActivitySafely(v, intent, placeholderInfo(intent)) != null;
+        return launcher.startActivitySafely(source, intent, placeholderInfo(intent)) != null;
     }
 
     static WorkspaceItemInfo placeholderInfo(Intent intent) {
