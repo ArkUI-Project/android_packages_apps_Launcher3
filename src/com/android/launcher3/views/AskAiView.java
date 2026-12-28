@@ -79,7 +79,6 @@ public final class AskAiView extends FrameLayout implements LauncherPrefChangeLi
         mLabel = findViewById(R.id.arkui_ask_ai_label);
         mSurface = new FrostedSurfaceDrawable(mSurfaceView,
                 getContext().getColor(R.color.arkui_ask_ai_surface), 0);
-        mSurface.setTintOpacity(.55f);
         mSurfaceView.setBackground(mSurface);
         mSurfaceView.setClipToOutline(true);
         mSurfaceView.addOnLayoutChangeListener((view, left, top, right, bottom,
@@ -91,6 +90,10 @@ public final class AskAiView extends FrameLayout implements LauncherPrefChangeLi
 
     private void updateTheme() {
         int foreground = getContext().getColor(R.color.arkui_ask_ai_foreground);
+        boolean night = (getResources().getConfiguration().uiMode
+                & Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES;
+        // The label has to stay readable on a bright wallpaper too.
+        mSurface.setTintOpacity(night ? 1f : .75f);
         mSurface.setColor(getContext().getColor(R.color.arkui_ask_ai_surface));
         mIcon.setImageTintList(ColorStateList.valueOf(foreground));
         mLabel.setTextColor(foreground);
