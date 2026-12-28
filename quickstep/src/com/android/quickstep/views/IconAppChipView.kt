@@ -20,6 +20,7 @@ import android.animation.ObjectAnimator
 import android.animation.RectEvaluator
 import android.animation.ValueAnimator
 import android.content.Context
+import android.content.res.ColorStateList
 import android.graphics.Canvas
 import android.graphics.Outline
 import android.graphics.Rect
@@ -64,6 +65,7 @@ constructor(
     private var iconView: IconView? = null
     private var iconArrowView: ImageView? = null
     private var menuAnchorView: View? = null
+    private var isShowingLockIcon = false
 
     // Two textview so we can ellipsize the collapsed view and crossfade on expand to the full name.
     private var appTitle: TextView? = null
@@ -650,6 +652,22 @@ constructor(
     fun reset() {
         setText(null)
         drawable = null
+        setLockState(false)
+    }
+
+    fun setLockState(isLocked: Boolean) {
+        isShowingLockIcon = isLocked
+        if (isLocked) {
+            iconArrowView?.setImageResource(R.drawable.recents_locked)
+            iconArrowView?.imageTintList = ColorStateList.valueOf(
+                resources.getColor(R.color.recent_app_locked_icon_color, context.theme)
+            )
+            iconArrowView?.scaleY = 1f
+        } else {
+            iconArrowView?.setImageResource(R.drawable.ic_chevron_down)
+            iconArrowView?.imageTintList = null
+            iconArrowView?.scaleY = 1f
+        }
     }
 
     override fun asView(): View = this

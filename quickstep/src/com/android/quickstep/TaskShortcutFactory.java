@@ -28,6 +28,7 @@ import static com.android.launcher3.logging.StatsLogManager.LauncherEvent.LAUNCH
 import static com.android.launcher3.util.SplitConfigurationOptions.STAGE_POSITION_BOTTOM_OR_RIGHT;
 
 import android.app.ActivityOptions;
+import android.content.Context;
 import android.graphics.Bitmap;
 import android.graphics.Color;
 import android.graphics.Rect;
@@ -39,6 +40,7 @@ import android.util.Log;
 import android.view.View;
 import android.view.WindowInsets;
 import android.view.WindowManagerGlobal;
+import android.widget.Toast;
 import android.window.DesktopExperienceFlags;
 import android.window.SplashScreen;
 
@@ -401,6 +403,18 @@ public interface TaskShortcutFactory {
         }
     };
 
+    TaskShortcutFactory LOCK_APP = new TaskShortcutFactory() {
+        @Override
+        public List<SystemShortcut> getShortcuts(RecentsViewContainer container,
+                TaskContainer taskContainer) {
+            String packageName = taskContainer.getTask().getTopComponent().getPackageName();
+            Context context = taskContainer.getTaskView().getContext();
+            boolean locked = LockedTaskManager.getInstance(context).isPackageLocked(packageName);
+            return Collections.singletonList(new LockAppSystemShortcut(
+                    context, container, taskContainer, packageName, locked));
+        }
+    };
+
     TaskShortcutFactory FREE_FORM = new TaskShortcutFactory() {
         @Override
         public List<SystemShortcut> getShortcuts(RecentsViewContainer container,
@@ -563,4 +577,36 @@ public interface TaskShortcutFactory {
             return createSingletonShortcutList(modalStateSystemShortcut);
         }
     };
+    class LockAppSystemShortcut extends SystemShortcut<RecentsViewContainer> {
+        private static final String TAG = "LockAppSystemShortcut";
+        private final Task mTask;
+        private final String mPackageName;
+        private final Context mContext;
+
+        public LockAppSystemShortcut(Context context, RecentsViewContainer target,
+                TaskContainer taskContainer, String packageName, boolean locked) {
+            super(R.drawable.recents_locked,
+                    locked ? R.string.action_unlock : R.string.action_lock,
+                    target, taskContainer.getItemInfo(), taskContainer.getTaskView());
+            mTask = taskContainer.getTask();
+            mPackageName = packageName;
+            mContext = context;
+        }
+
+        @Override
+        public void onClick(View view) {
+            if (mPackageName == null || mTask == null) return;
+            LockedTaskManager ltm = LockedTaskManager.getInstance(mContext);
+            boolean nowLocked = !ltm.isPackageLocked(mPackageName);
+            ltm.setPackageLocked(mPackageName, nowLocked);
+            if (mOriginalView instanceof TaskView) {
+                ((TaskView) mOriginalView).updateLockState(mPackageName);
+            }
+            Toast.makeText(mContext,
+                    nowLocked ? R.string.lock_app : R.string.unlock_app,
+                    Toast.LENGTH_SHORT).show();
+            dismissTaskMenuView();
+        }
+    }
+
 }

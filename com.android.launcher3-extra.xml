@@ -17,5 +17,7 @@
 <permissions>
     <privapp-permissions package="com.android.launcher3">
         <permission name="android.permission.ACCESS_CONTEXTUAL_SEARCH" />
+        <permission name="android.permission.DEVICE_POWER" />
+        <permission name="android.permission.MANAGE_APP_OPS_MODES" />
     </privapp-permissions>
 </permissions>

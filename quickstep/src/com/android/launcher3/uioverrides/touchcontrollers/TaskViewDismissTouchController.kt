@@ -210,6 +210,11 @@ CONTAINER : StatefulContainer<T> {
             debugLog(TAG, "Not intercepting touch, null dragged task.")
             return false
         }
+        if (taskBeingDragged.isLocked) {
+            this.taskBeingDragged = null
+            debugLog(TAG, "Not intercepting touch, task is locked.")
+            return false
+        }
         val secondaryLayerDimension =
             recentsView.pagedOrientationHandler.getSecondaryDimension(container.dragLayer)
         // Dismiss length as bottom of task so it is fully off screen when dismissed.

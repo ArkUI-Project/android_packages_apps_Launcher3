@@ -2294,7 +2294,10 @@ public abstract class RecentsView<
         // This handles an edge case where applyLoadPlan happens during a gesture when the only
         // Task is one with excludeFromRecents, in which case we should not remove it.
         CollectionsKt
-                .filter(getTaskViews(), taskView -> !isGestureActive() || !taskView.isRunningTask())
+                .filter(getTaskViews(), taskView -> {
+                    if (taskView.isLocked()) return false;
+                    return !isGestureActive() || !taskView.isRunningTask();
+                })
                 .forEach(this::removeView);
         if (!hasTaskViews()) {
             removeView(mAddDesktopButton);
@@ -4705,6 +4708,7 @@ public abstract class RecentsView<
         PendingAnimation anim = new PendingAnimation(duration);
 
         for (TaskView taskView : getTaskViews()) {
+            if (taskView.isLocked()) continue;
             addDismissedTaskAnimations(taskView, duration, anim);
         }
 
@@ -4838,6 +4842,10 @@ public abstract class RecentsView<
             Log.d(TAG, "dismissTask: " + taskId + ",  no associated TaskView");
             return;
         }
+        if (taskView.isLocked()) {
+            Log.d(TAG, "dismissTask: " + taskId + " is locked");
+            return;
+        }
         Log.d(TAG, "dismissTask: " + taskId);
 
         if (enableDesktopExplodedView() && taskView instanceof  DesktopTaskView desktopTaskView) {
@@ -4853,6 +4861,9 @@ public abstract class RecentsView<
 
     /** Dismisses the entire [taskView]. */
     public void dismissTaskView(TaskView taskView, boolean animateTaskView, boolean removeTask) {
+        if (taskView.isLocked()) {
+            return;
+        }
         if (enableExpressiveDismissTaskMotion() && (!showAsGrid() || enableGridOnlyOverview())) {
             mDismissUtils.createTaskDismissSpringAnimation(taskView, removeTask,
                     false /* isSplitSelection */);

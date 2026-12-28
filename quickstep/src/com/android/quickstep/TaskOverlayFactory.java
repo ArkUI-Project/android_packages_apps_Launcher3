@@ -125,6 +125,7 @@ public class TaskOverlayFactory {
             TaskShortcutFactory.APP_INFO,
             TaskShortcutFactory.SPLIT_SELECT,
             TaskShortcutFactory.PIN,
+            TaskShortcutFactory.LOCK_APP,
             TaskShortcutFactory.INSTALL,
             TaskShortcutFactory.FREE_FORM,
             DesktopSystemShortcut.Companion.createFactory(),

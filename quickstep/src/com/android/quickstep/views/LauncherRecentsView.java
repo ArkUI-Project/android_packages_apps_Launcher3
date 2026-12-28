@@ -203,6 +203,27 @@ public class LauncherRecentsView extends RecentsView<QuickstepLauncher, Launcher
     }
 
     @Override
+    public boolean dispatchTouchEvent(MotionEvent ev) {
+        // Overview can stay VISIBLE while its cards fade out or visibility is frozen.
+        // Decline a new stream before ViewGroup can hit-test an old task over a Home icon.
+        // Leave MOVE/UP/CANCEL with the view that accepted the original DOWN.
+        if (ev.getActionMasked() == MotionEvent.ACTION_DOWN && isReturningToWorkspace()) {
+            return false;
+        }
+        return super.dispatchTouchEvent(ev);
+    }
+
+    private boolean isReturningToWorkspace() {
+        if (mCurrentGestureEndTarget != null) {
+            return mCurrentGestureEndTarget == GestureState.GestureEndTarget.HOME;
+        }
+        // The input proxy may finish the gesture before forwarding this same DOWN.
+        StateManager<LauncherState, Launcher> manager = getStateManager();
+        return manager.getTargetState() == LauncherState.NORMAL
+                || manager.isInStableState(LauncherState.NORMAL);
+    }
+
+    @Override
     public boolean onTouchEvent(MotionEvent ev) {
         boolean result = super.onTouchEvent(ev);
         // Do not let touch escape to siblings below this view.

@@ -101,4 +101,5 @@
     <color name="nudge_pill_color2">#7430E2</color>
     <color name="nudge_pill_color3">#2A7EC8</color>
     <color name="nudge_pill_color4">#2DB8BD</color>
+    <color name="recent_app_locked_icon_color">@android:color/system_neutral2_700</color>
 </resources>

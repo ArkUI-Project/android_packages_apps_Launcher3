@@ -81,6 +81,7 @@ import com.android.launcher3.util.ViewPool
 import com.android.launcher3.util.coroutines.DispatcherProvider
 import com.android.launcher3.util.rects.set
 import com.android.quickstep.FullscreenDrawParams
+import com.android.quickstep.LockedTaskManager
 import com.android.quickstep.RecentsModel
 import com.android.quickstep.RemoteAnimationTargets
 import com.android.quickstep.RemoteTargetGluer.RemoteTargetHandle
@@ -325,6 +326,10 @@ constructor(
     var isEndQuickSwitchCuj = false
     var isBeingDraggedForDismissal = false
     var isBeingDismissed: Boolean = false
+    var isLocked: Boolean = false
+        private set
+    var lockedPackageName: String? = null
+        private set
 
     private val systemGestureExclusionRectList = listOf(Rect()) // We only need 1 exclusion Rect
 
@@ -798,6 +803,8 @@ constructor(
     override fun onRecycle() {
         isBeingDraggedForDismissal = false
         isBeingDismissed = false
+        isLocked = false
+        lockedPackageName = null
         resetPersistentViewTransforms()
 
         groupTask = null
@@ -1203,7 +1210,18 @@ constructor(
                 }
             }
             setOrientationState(orientedState)
+            updateLockState(firstTask?.key?.packageName)
         }
+
+    fun updateLockState(packageName: String?) {
+        lockedPackageName = packageName
+        val locked = packageName != null &&
+            LockedTaskManager.getInstance(context).isPackageLocked(packageName)
+        isLocked = locked
+        getTaskIcons().forEach { (icon, _) ->
+            (icon as? IconAppChipView)?.setLockState(locked)
+        }
+    }
 
     private fun applyThumbnailSplashAlpha() {
         val alpha = getSplashAlphaProgress()

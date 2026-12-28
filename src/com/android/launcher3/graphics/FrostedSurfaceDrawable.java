@@ -58,6 +58,7 @@ public class FrostedSurfaceDrawable extends GradientDrawable
     private final View mOwner;
     private final float mDensity;
     private Context mThemeContext;
+    private int mSurfaceColorRes;
     private ViewTreeObserver mThemeObserver;
     private final ViewTreeObserver.OnPreDrawListener mThemeListener = () -> {
         refreshThemeColor();
@@ -93,8 +94,15 @@ public class FrostedSurfaceDrawable extends GradientDrawable
     /** Uses the host's system theme even when the owner belongs to a RemoteViews provider. */
     public static FrostedSurfaceDrawable forSystemTheme(
             View owner, Context themeContext, float radius) {
+        return forSystemTheme(owner, themeContext, radius, R.color.arkui_widget_surface);
+    }
+
+    /** Widgets keep a light dynamic palette even when the launcher switches to night mode. */
+    public static FrostedSurfaceDrawable forSystemTheme(
+            View owner, Context themeContext, float radius, int colorRes) {
         FrostedSurfaceDrawable surface = new FrostedSurfaceDrawable(owner,
-                themeContext.getColor(R.color.arkui_widget_surface), radius);
+                themeContext.getColor(colorRes), radius);
+        surface.mSurfaceColorRes = colorRes;
         surface.mThemeContext = themeContext;
         if (owner.isAttachedToWindow()) surface.attachThemeObserver();
         return surface;
@@ -102,7 +110,7 @@ public class FrostedSurfaceDrawable extends GradientDrawable
 
     private void refreshThemeColor() {
         if (mThemeContext == null) return;
-        int color = mThemeContext.getColor(R.color.arkui_widget_surface);
+        int color = mThemeContext.getColor(mSurfaceColorRes);
         if (color != mSurfaceColor) setColor(color);
     }
 

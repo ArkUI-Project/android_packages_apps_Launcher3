@@ -18,7 +18,6 @@ package com.android.launcher3.widget;
 
 import android.appwidget.AppWidgetHostView;
 import android.content.res.ColorStateList;
-import android.content.res.Configuration;
 import android.graphics.drawable.ColorDrawable;
 import android.graphics.drawable.Drawable;
 import android.graphics.drawable.GradientDrawable;
@@ -49,9 +48,7 @@ public final class FrostedWidgetBackground implements View.OnAttachStateChangeLi
 
     /** Select a provider's dark-text layout, when supplied, before RemoteViews are inflated. */
     public void prepareForUpdate() {
-        boolean dark = (mHost.getResources().getConfiguration().uiMode
-                & Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES;
-        mHost.setOnLightBackground(!dark);
+        mHost.setOnLightBackground(true);
     }
 
     @Override
@@ -95,7 +92,8 @@ public final class FrostedWidgetBackground implements View.OnAttachStateChangeLi
         if (mOriginal instanceof GradientDrawable) {
             radius = Math.max(radius, ((GradientDrawable) mOriginal).getCornerRadius());
         }
-        mSurface = FrostedSurfaceDrawable.forSystemTheme(body, mHost.getContext(), radius);
+        mSurface = FrostedSurfaceDrawable.forSystemTheme(body, mHost.getContext(), radius,
+                android.R.color.system_surface_container_light);
         if (mOriginal instanceof GradientDrawable
                 && ((GradientDrawable) mOriginal).getShape() == GradientDrawable.OVAL) {
             mSurface.setShape(GradientDrawable.OVAL);
