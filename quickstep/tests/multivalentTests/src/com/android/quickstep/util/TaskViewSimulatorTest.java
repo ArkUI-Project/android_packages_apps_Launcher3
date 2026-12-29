@@ -309,7 +309,15 @@ public class TaskViewSimulatorTest {
                 }
                 Assert.assertNotNull(handoff);
                 Assert.assertSame(taskInfo, handoff.getTaskInfo());
+                // The launch continued between DOWN and crossing the gesture threshold.
+                launchCard.inset(-32f, -48f);
+                continuation.record(launchCard, .55f, 20f, 0f);
                 handoff.takeOver();
+                AppWindowAnimationState.Pose pose = handoff.getPose(taskInfo.taskId,
+                        mDeviceProfile);
+                Assert.assertNotNull(pose);
+                Assert.assertEquals(launchCard, pose.rect);
+                Assert.assertEquals(0f, pose.sizeVelocity.length(), 0f);
                 handoff.takeOver();
                 Assert.assertEquals(1, pauseCount[0]);
                 Assert.assertEquals(0, releaseCount[0]);

@@ -890,6 +890,11 @@ public class QuickstepTransitionManager implements OnDeviceProfileChangeListener
         SurfaceTransactionApplier surfaceApplier =
                 new SurfaceTransactionApplier(floatingView);
         openingTargets.addReleaseCheck(surfaceApplier);
+        // The deformation overlay can completely occlude an alpha-zero app. Hold its
+        // exact live transform separately: nav bar updates reuse the frame matrix.
+        final Matrix handoffMatrix = new Matrix();
+        final Rect handoffCrop = new Rect();
+        final float[] handoffRadius = {0f};
         motionState.setGestureTargets(openingTargets, () -> {
             // Keep the remote transition alive while recents prepares its replacement leash.
             // The gesture takes over the live window immediately, without a fullscreen gap.
@@ -903,6 +908,17 @@ public class QuickstepTransitionManager implements OnDeviceProfileChangeListener
                 finish.run();
             });
             surfaceApplier.cancelPendingTransactions();
+            // Restore the leash before onInterrupt removes the overlay, even if the
+            // simulator has no thumbnail bounds yet and skips its first transaction.
+            if (!handoffCrop.isEmpty() && target != null && target.leash.isValid()) {
+                try (SurfaceControl.Transaction t = new SurfaceControl.Transaction()) {
+                    t.setMatrix(target.leash, handoffMatrix, new float[9])
+                            .setWindowCrop(target.leash, handoffCrop)
+                            .setCornerRadius(target.leash, handoffRadius[0])
+                            .setAlpha(target.leash, 1f)
+                            .apply();
+                }
+            }
             if (!appTargetsAreTranslucent) {
                 // Cancelling the source timeline must not start blur recovery under the finger.
                 mLauncher.getDepthController().holdAppTransition(motionState);
@@ -1377,6 +1393,13 @@ public class QuickstepTransitionManager implements OnDeviceProfileChangeListener
                                 deformationAlpha = deformation.update(snapshotMatrix, crop,
                                         windowRadius, 1f - mIconAlpha.value, floatingIconBounds,
                                         percent, openness, true);
+                                if (deformationAlpha > 0f) {
+                                    handoffMatrix.set(matrix);
+                                    handoffCrop.set(crop);
+                                    handoffRadius[0] = windowRadius;
+                                } else {
+                                    handoffCrop.setEmpty();
+                                }
                             }
                             builder.setMatrix(matrix)
                                     .setWindowCrop(crop)

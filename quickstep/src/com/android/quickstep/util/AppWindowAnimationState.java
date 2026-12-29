@@ -60,7 +60,7 @@ public final class AppWindowAnimationState {
     public static final class GestureHandoff {
         private final int mTaskId, mWidth, mHeight, mRotation;
         private final long mSessionId;
-        private final Pose mPose;
+        private Pose mPose;
         private Session mSource;
         private final Matrix mWindowToHome = new Matrix();
         private final Matrix mCurrentMatrix = new Matrix();
@@ -92,6 +92,15 @@ public final class AppWindowAnimationState {
             if (owner.mGestureOwned) {
                 owner.mGestureOwner = this;
                 return;
+            }
+            // Input selection can precede slop crossing by several launch frames. Start
+            // from the current owner (possibly a continuation), not the DOWN sample.
+            // Opening velocity is not finger velocity. A quick release must not grow
+            // the window before shrinking it back into the icon.
+            if (!owner.mPose.rect.isEmpty()) {
+                mPose = new Pose(owner.mPose);
+                mPose.velocity.set(0f, 0f);
+                mPose.sizeVelocity.set(0f, 0f);
             }
             if (owner.mOnGestureTakeover != null
                     && (owner.mOpeningTargets != null || owner.mStopContinuation != null)) {
