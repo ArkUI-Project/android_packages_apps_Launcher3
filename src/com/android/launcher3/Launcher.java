@@ -946,6 +946,9 @@ public class Launcher extends StatefulActivity<LauncherState>
     public void onActivityResult(
             final int requestCode, final int resultCode, final Intent data) {
         mPendingActivityRequestCode = -1;
+        if (com.android.launcher3.widget.ArkStackProvider.result(this, requestCode, resultCode)) {
+            return;
+        }
         handleActivityResult(requestCode, resultCode, data);
     }
 

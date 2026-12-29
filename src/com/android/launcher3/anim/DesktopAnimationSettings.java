@@ -22,7 +22,9 @@ public final class DesktopAnimationSettings {
     public static final String DISABLE_ANIMATION_BLUR_KEY = "pref_disable_animation_blur";
     public static final int STYLE_CUSTOM = 0;
     public static final int STYLE_IOS = 1;
-    public static final Parameter STYLE = new Parameter("style", STYLE_IOS, 0, 1, 1, "");
+    public static final int STYLE_HYPER_OS = 2;
+    public static final Parameter STYLE =
+            new Parameter("style", STYLE_IOS, STYLE_CUSTOM, STYLE_HYPER_OS, 1, "");
 
     // App/home values only. Switching styles never overwrites the user's tuning or recents.
     private static final Map<String, Integer> IOS_VALUES = Map.ofEntries(
@@ -42,6 +44,29 @@ public final class DesktopAnimationSettings {
             Map.entry("icon_fade_duration", 45), Map.entry("workspace_scale", 112),
             Map.entry("blur_radius", 20), Map.entry("blur_enter_duration", 100),
             Map.entry("blur_exit_start", 6), Map.entry("blur_recovery", 180));
+    // ArkUI's HyperOS-inspired preset. Only override app/home channels in memory.
+    private static final Map<String, Integer> HYPER_OS_VALUES = Map.ofEntries(
+            Map.entry("open_duration", 360), Map.entry("home_duration", 460),
+            Map.entry("home_height_duration", 88), Map.entry("rotation_response", 95),
+            Map.entry("position_stiffness", 820), Map.entry("position_damping", 88),
+            Map.entry("size_stiffness", 940), Map.entry("size_damping", 96),
+            Map.entry("corner_start", 12), Map.entry("fade_start", 84),
+            Map.entry("icon_fade_duration", 55), Map.entry("workspace_scale", 94),
+            Map.entry("blur_radius", 18), Map.entry("blur_enter_duration", 120),
+            Map.entry("blur_exit_start", 4), Map.entry("blur_recovery", 150));
+
+    // Normalize a critically damped step over the animation interval. The existing
+    // WindowMotion residual carries actual velocity on interruption and retarget.
+    private static Interpolator response(double rate) {
+        double end = 1d - (1d + rate) * Math.exp(-rate);
+        return input -> {
+            if (input <= 0f) return 0f;
+            if (input >= 1f) return 1f;
+            double x = rate * input;
+            return (float) ((1d - (1d + x) * Math.exp(-x)) / end);
+        };
+    }
+
     private static SharedPreferences sPreferences;
     private static DesktopAnimationSettings sSnapshot;
     // SharedPreferences keeps a weak listener reference; keep the listener for the process lifetime.
@@ -109,6 +134,7 @@ public final class DesktopAnimationSettings {
     public final long openDuration, recentsDuration, homeDuration, iconFadeDuration, blurRecovery;
     public final long homeHeightDuration, homeWidthDuration, blurEnterDuration, swipeTargetFade;
     public final boolean isIos;
+    public final boolean isHyperOs;
     public final boolean disableAnimationBlur;
     public final float positionStiffness, positionDamping, sizeStiffness, sizeDamping;
     public final float rotationResponse, cornerStart, fadeStart, workspaceScale;
@@ -129,10 +155,13 @@ public final class DesktopAnimationSettings {
 
     private DesktopAnimationSettings(Map<String, ?> prefs) {
         disableAnimationBlur = Boolean.TRUE.equals(prefs.get(DISABLE_ANIMATION_BLUR_KEY));
-        isIos = STYLE.read(prefs) == STYLE_IOS;
-        if (isIos) {
+        int style = STYLE.read(prefs);
+        isIos = style == STYLE_IOS;
+        isHyperOs = style == STYLE_HYPER_OS;
+        if (isIos || isHyperOs) {
             Map<String, Object> effective = new HashMap<>(prefs);
-            IOS_VALUES.forEach((name, value) -> effective.put(PREFIX + name, value));
+            Map<String, Integer> preset = isHyperOs ? HYPER_OS_VALUES : IOS_VALUES;
+            preset.forEach((name, value) -> effective.put(PREFIX + name, value));
             prefs = effective;
         }
         openDuration = value(prefs, "open_duration");
@@ -160,13 +189,16 @@ public final class DesktopAnimationSettings {
         stackScaleStep = value(prefs, "stack_scale_step") / 1000f;
         // The reference expands width/position ahead of height, then returns position behind
         // size. Keep separate clocks so changing shape never changes the blur or travel phase.
-        interpolator = curve(prefs, "curve_");
-        openingHeightInterpolator = curve(prefs, "height_curve_");
-        homeInterpolator = curve(prefs, "home_curve_");
-        homeSizeInterpolator = curve(prefs, "size_curve_");
-        workspaceOpenInterpolator = isIos ? new PathInterpolator(.2f, 0f, .2f, 1f)
+        // Let width lead height on launch, then contract before settling at the icon.
+        interpolator = isHyperOs ? response(8.4) : curve(prefs, "curve_");
+        openingHeightInterpolator = isHyperOs ? response(6.8) : curve(prefs, "height_curve_");
+        homeInterpolator = isHyperOs ? response(6.4) : curve(prefs, "home_curve_");
+        homeSizeInterpolator = isHyperOs ? response(7.3) : curve(prefs, "size_curve_");
+        workspaceOpenInterpolator = isHyperOs ? response(6.1)
+                : isIos ? new PathInterpolator(.2f, 0f, .2f, 1f)
                 : interpolator;
-        workspaceHomeInterpolator = isIos ? new PathInterpolator(.2f, 0f, .2f, 1f)
+        workspaceHomeInterpolator = isHyperOs ? response(7.6)
+                : isIos ? new PathInterpolator(.2f, 0f, .2f, 1f)
                 : homeInterpolator;
     }
 
@@ -178,6 +210,10 @@ public final class DesktopAnimationSettings {
 
     /** Raw timeline progress, independent of the window's eased size and handoff velocity. */
     public float blurProgress(float time, boolean opening, long duration) {
+        if (isHyperOs && !opening) {
+            float p = Utilities.boundToRange((time - blurExitStart) / .62f, 0f, 1f);
+            return p * p * (3f - 2f * p);
+        }
         if (isIos && !opening) {
             // The backdrop is already clear during the icon's slow final settling.
             float p = Utilities.boundToRange((time - blurExitStart) / .50f, 0f, 1f);
@@ -241,6 +277,7 @@ public final class DesktopAnimationSettings {
         }
         Bundle style = new Bundle();
         style.putInt("value", STYLE.read(values));
+        style.putInt("max", STYLE.max());
         result.putBundle(STYLE.key(), style);
         return result;
     }
@@ -251,6 +288,10 @@ public final class DesktopAnimationSettings {
     }
 
     public float cornerProgress(float progress) {
+        if (isHyperOs) {
+            float p = Utilities.boundToRange((progress - cornerStart) / .46f, 0f, 1f);
+            return p * p * (3f - 2f * p);
+        }
         float p = Utilities.boundToRange(isIos ? progress / .18f
                 : (progress - cornerStart) / (1f - cornerStart), 0f, 1f);
         return p * p * (3f - 2f * p);

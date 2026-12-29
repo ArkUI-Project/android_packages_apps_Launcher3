@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-License-Identifier: Apache-2.0 -->
+<resources>
+    <string name="ark_stack_title">堆叠小组件</string>
+    <string name="ark_stack_add">＋ 添加小组件</string>
+    <string name="ark_stack_more">添加同尺寸小组件</string>
+    <string name="ark_stack_up">上移</string>
+    <string name="ark_stack_down">下移</string>
+    <string name="ark_stack_move">移出到桌面</string>
+    <string name="ark_stack_split">解散到桌面</string>
+    <string name="ark_stack_none">没有可添加的同尺寸小组件</string>
+    <string name="ark_stack_full">当前页面空间不足</string>
+    <string name="ark_stack_error">无法添加该小组件</string>
+    <string name="ark_stack_delete">从堆叠中删除</string>
+    <string name="ark_stack_confirm">删除此小组件？</string>
+    <string name="ark_stack_edit">管理堆叠</string>
+    <string name="ark_stack_show">显示此卡片</string>
+    <string name="ark_stack_limit">每组最多添加 8 个小组件</string>
+</resources>

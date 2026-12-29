@@ -121,6 +121,10 @@ public class LauncherAppWidgetHostView extends BaseLauncherAppWidgetHostView
         if (mIsScrollable) {
             mActivityContext.getDragLayer().requestDisallowInterceptTouchEvent(false);
         }
+        if (getParent() instanceof ArkWidgetStack stack) return stack.edit();
+        if (getChildAt(0) instanceof ArkWidgetStack stack && !mStackDragHandle) {
+            return stack.edit();
+        }
         view.performLongClick();
         return true;
     }
@@ -135,8 +139,24 @@ public class LauncherAppWidgetHostView extends BaseLauncherAppWidgetHostView
         }
     }
 
+    private boolean mStackDragHandle;
+
     @Override
     public void updateAppWidget(RemoteViews remoteViews) {
+        if (mActivityContext instanceof com.android.launcher3.Launcher launcher
+                && !(this instanceof PendingAppWidgetHostView)
+                && ArkStackProvider.isStack(getContext(), getAppWidgetInfo())) {
+            if (!(getChildAt(0) instanceof ArkWidgetStack)) {
+                removeAllViews();
+                addView(new ArkWidgetStack(launcher, this),
+                        new android.widget.FrameLayout.LayoutParams(-1, -1));
+            }
+            if (mTrackingWidgetUpdate) {
+                Trace.endAsyncSection(TRACE_METHOD_NAME + getAppWidgetInfo().provider, getAppWidgetId());
+                mTrackingWidgetUpdate = false;
+            }
+            return;
+        }
         if (mTrackingWidgetUpdate && remoteViews != null) {
             Log.i(TAG, "App widget with id: " + getAppWidgetId() + " loaded");
             Trace.endAsyncSection(
@@ -227,6 +247,8 @@ public class LauncherAppWidgetHostView extends BaseLauncherAppWidgetHostView
     @Override
     public boolean onInterceptTouchEvent(MotionEvent ev) {
         if (ev.getAction() == MotionEvent.ACTION_DOWN) {
+            // Keep the top edge available for dragging the whole stack.
+            mStackDragHandle = ev.getY() < 24 * getResources().getDisplayMetrics().density;
             BaseDragLayer<?> dragLayer = mActivityContext.getDragLayer();
             if (mIsScrollable) {
                 dragLayer.requestDisallowInterceptTouchEvent(true);

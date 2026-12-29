@@ -70,6 +70,30 @@
         android:restoreAnyVersion="true"
         android:supportsRtl="true" >
 
+        <receiver android:name="com.android.launcher3.widget.ArkStackProvider$Square"
+            android:label="@string/ark_stack_title" android:exported="false">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/ark_stack_square" />
+        </receiver>
+
+        <receiver android:name="com.android.launcher3.widget.ArkStackProvider$Wide"
+            android:label="@string/ark_stack_title" android:exported="false">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/ark_stack_wide" />
+        </receiver>
+
+        <receiver android:name="com.android.launcher3.widget.ArkStackProvider$Large"
+            android:label="@string/ark_stack_title" android:exported="false">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/ark_stack_large" />
+        </receiver>
+
         <!-- Intent received when a session is committed -->
         <receiver
             android:name="com.android.launcher3.SessionCommitReceiver"
