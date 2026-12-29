@@ -1020,7 +1020,9 @@ public final class TaskViewUtils {
             tvsLocal.recentsViewScroll.value = scrollOffset;
             tvsLocal.taskSecondaryTranslation.value = gridTranslationY;
 
-            if (taskView instanceof DesktopTaskView) {
+            // Stacked cards already start at the thumbnail transform. Keep the selected
+            // surface opaque while Recents retires the stack underneath it.
+            if (taskView instanceof DesktopTaskView || recentsView.isStackedTaskLaunch(taskView)) {
                 handle.getTransformParams().setTargetAlpha(1f);
             } else {
                 // Fade in the task during the initial 20% of the animation

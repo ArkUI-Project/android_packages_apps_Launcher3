@@ -6250,7 +6250,9 @@ public abstract class RecentsView<
             float progress = (float) animation.getAnimatedValue();
             // The window owns the captured card pose. Do not unstack or parallax the
             // snapshots underneath it: that would move the source a second time.
-            mStackedTaskLaunchAlpha = 1f - Utilities.boundToRange(progress / .2f, 0f, 1f);
+            // Allow the first synchronized leash transaction to land before hiding the card.
+            mStackedTaskLaunchAlpha = 1f - Utilities.boundToRange(
+                    (progress - .12f) / .18f, 0f, 1f);
             applyContentAlpha();
         });
         anim.play(fade);
