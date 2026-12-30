@@ -9,7 +9,6 @@ import android.appwidget.AppWidgetManager;
 import android.appwidget.AppWidgetProviderInfo;
 import android.content.Context;
 import android.graphics.Canvas;
-import android.graphics.Paint;
 import android.os.Process;
 import android.view.MotionEvent;
 import android.view.VelocityTracker;
@@ -34,12 +33,11 @@ public final class ArkWidgetStack extends FrameLayout {
     private final LauncherAppWidgetHostView host;
     private final AppWidgetManager manager;
     private final int owner;
-    private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final int slop;
     private final float density;
     private final ArrayList<Integer> ids = new ArrayList<>();
     private int current;
-    private float downX, downY, offset;
+    private float downX, downY, offset, lateral;
     private boolean dragging, blocked;
     private VelocityTracker tracker;
     private ValueAnimator animation;
@@ -119,9 +117,9 @@ public final class ArkWidgetStack extends FrameLayout {
     }
 
     private void present() {
-        offset = 0;
+        offset = lateral = 0;
         int depth = Math.min(2, Math.max(0, ids.size() - 1));
-        setPadding(0, 0, 0, Math.round(depth * 5 * density));
+        setPadding(0, 0, 0, Math.round(depth * 3 * density));
         for (int i = 0; i < getChildCount(); i++) {
             getChildAt(i).setVisibility(i == current ? VISIBLE : INVISIBLE);
         }
@@ -367,10 +365,10 @@ public final class ArkWidgetStack extends FrameLayout {
         if (e.getPointerCount() > 1) blocked = true;
         if (!blocked && !dragging && action == MotionEvent.ACTION_MOVE) {
             float dx = Math.abs(e.getX() - downX);
-            if (dx > slop && dx > Math.abs(dy)) {
+            if (dx > slop * 2 && dx > Math.abs(dy) * 1.75f) {
                 blocked = true;
                 getParent().requestDisallowInterceptTouchEvent(false);
-            } else if (Math.abs(dy) > slop) {
+            } else if (Math.abs(dy) > Math.max(slop, 12 * density)) {
                 blocked = scrollable(getChildAt(current), downX, downY, dy < 0 ? 1 : -1);
                 if (!blocked) {
                     dragging = true;
@@ -384,7 +382,9 @@ public final class ArkWidgetStack extends FrameLayout {
             }
         }
         if (dragging && action == MotionEvent.ACTION_MOVE) {
-            offset = (float) Math.tanh(dy / Math.max(1f, getHeight() * .78f)) * .84f;
+            lateral = (float) Math.tanh((e.getX() - downX) / Math.max(1, getWidth()))
+                    * getWidth() * .15f;
+            offset = (float) Math.tanh(dy / Math.max(1, getHeight()));
             invalidate();
         }
         if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) {
@@ -393,8 +393,10 @@ public final class ArkWidgetStack extends FrameLayout {
                 tracker.computeCurrentVelocity(1000);
                 float v = tracker.getYVelocity();
                 boolean commit = !blocked && action == MotionEvent.ACTION_UP
-                        && (Math.abs(offset) > .28f || Math.abs(v) > 680 * density && v * dy > 0)
-                        && v * dy >= -300 * density * Math.abs(dy);
+                        && (Math.abs(dy) >= getHeight() * .5f + 25 * density
+                            || Math.abs(dy) > 12 * density && Math.abs(v) >= 1000 * density
+                            && v * dy > 0)
+                        && v * dy >= -500 * density * Math.abs(dy);
                 settle(commit ? (dy < 0 ? -1 : 1) : 0);
             }
             recycle();
@@ -423,11 +425,13 @@ public final class ArkWidgetStack extends FrameLayout {
 
     private void settle(int target) {
         stop();
+        float startX = lateral;
         animation = ValueAnimator.ofFloat(offset, target);
         animation.setDuration((long) (130 + Math.abs(target - offset) * 130));
         animation.setInterpolator(new PathInterpolator(.18f, .82f, .24f, 1f));
         animation.addUpdateListener(a -> {
             offset = (float) a.getAnimatedValue();
+            lateral = startX * (1f - a.getAnimatedFraction());
             invalidate();
         });
         animation.addListener(new android.animation.AnimatorListenerAdapter() {
@@ -448,28 +452,40 @@ public final class ArkWidgetStack extends FrameLayout {
             super.dispatchDraw(canvas);
             return;
         }
-        int w = getWidth(), h = getHeight() - getPaddingBottom();
-        for (int layer = Math.min(2, ids.size() - 1); layer > 0; layer--) {
-            float inset = layer * 9 * density;
-            paint.setColor(layer == 1 ? 0x66909baa : 0x44808b99);
-            canvas.drawRoundRect(inset, h * .45f, w - inset, h + layer * 5 * density,
-                    22 * density, 22 * density, paint);
+        float t = Math.min(1f, Math.abs(offset));
+        boolean down = offset > 0;
+        int count = ids.size();
+        int incoming = next(down ? 1 : -1);
+        if (count > 2) {
+            int third = Math.floorMod(current + (down ? -2 : 2), count);
+            drawLayer(canvas, third, 2f, 0, 0, .6f);
         }
-        if (offset == 0) {
-            super.dispatchDraw(canvas);
-            return;
+        // Pulling down lifts the previous card over the front, pushing up lifts the front.
+        float lift = (float) Math.sin(Math.PI * t);
+        if (down) {
+            drawLayer(canvas, current, t, lateral, .09f * lift, 1f);
+            drawLayer(canvas, incoming, 1 - t, -lateral, -.67f * lift, 1f);
+        } else {
+            drawLayer(canvas, incoming, 1 - t, lateral * .1f, -.05f * lift, 1f);
+            drawLayer(canvas, current, t, lateral, -.72f * lift, 1f);
         }
-        float progress = Math.abs(offset);
-        int save = canvas.save();
-        canvas.clipRect(0, 0, w, h);
-        canvas.scale(.91f + .09f * progress, .91f + .09f * progress, w / 2f, h / 2f);
-        drawChild(canvas, getChildAt(next(offset)), getDrawingTime());
-        canvas.restoreToCount(save);
-        save = canvas.save();
-        canvas.clipRect(0, 0, w, h);
-        canvas.translate(0, offset * h);
-        canvas.scale(1 - .07f * progress, 1 - .07f * progress, w / 2f, h / 2f);
-        drawChild(canvas, getChildAt(current), getDrawingTime());
-        canvas.restoreToCount(save);
+    }
+
+    private void drawLayer(Canvas canvas, int index, float depth, float x, float y, float alpha) {
+        float width = getWidth(), height = getHeight() - getPaddingBottom();
+        boolean wide = width > height * 1.4f;
+        boolean rear = depth > 1;
+        float spread = Math.min(1f, depth);
+        float shiftX = rear ? (wide ? -24 : -12) : (wide ? 14 : 6);
+        float shiftY = rear ? 3 : (wide ? -6 : -10);
+        float tilt = rear ? (wide ? -3 : -5) : 3;
+        float scale = 1 - spread * (rear ? .09f : .05f);
+        int checkpoint = canvas.save();
+        canvas.translate(x + shiftX * density * spread, y * height + shiftY * density * spread);
+        canvas.rotate(tilt * spread + x * 12 / Math.max(1f, width), width / 2, height / 2);
+        canvas.scale(scale, scale, width / 2, height / 2);
+        if (alpha < 1f) canvas.saveLayerAlpha(0, 0, width, height, (int) (255 * alpha));
+        drawChild(canvas, getChildAt(index), getDrawingTime());
+        canvas.restoreToCount(checkpoint);
     }
 }
