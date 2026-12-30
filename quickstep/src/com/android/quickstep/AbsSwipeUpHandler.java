@@ -145,6 +145,7 @@ import com.android.launcher3.util.NavigationMode;
 import com.android.launcher3.util.SafeCloseable;
 import com.android.launcher3.util.TraceHelper;
 import com.android.launcher3.util.VibratorWrapper;
+import com.android.internal.arkui.FuxiHaptics;
 import com.android.quickstep.GestureState.GestureEndTarget;
 import com.android.quickstep.RemoteTargetGluer.RemoteTargetHandle;
 import com.android.quickstep.util.ActiveGestureErrorDetector;
@@ -1170,7 +1171,7 @@ public abstract class AbsSwipeUpHandler<
             final int ready = mSmallWindowSwipe.progress >= .65f
                     ? mSmallWindowSwipe.getTarget() : 0;
             if (ready != 0 && ready != mSmallWindowReadyTarget && mSmallWindowHaptics) {
-                performHapticFeedback();
+                performStackFeedback(FuxiHaptics.Action.SMALL_WINDOW);
             }
             if (ready != 0 && ready != mSmallWindowReadyTarget && mRecentsView != null) {
                 mRecentsView.announceForAccessibility(mContext.getString(ready
@@ -3132,6 +3133,22 @@ public abstract class AbsSwipeUpHandler<
     }
 
     protected void performHapticFeedback() {
+        performStackFeedback(FuxiHaptics.Action.OVERVIEW);
+    }
+
+    private void performStackFeedback(FuxiHaptics.Action action) {
+        if (FuxiHaptics.SUPPORTED) {
+            com.android.launcher3.util.Executors.UI_HELPER_EXECUTOR.execute(() -> {
+                if (!FuxiHaptics.playLauncher(mContext, action)) {
+                    com.android.launcher3.util.Executors.MAIN_EXECUTOR.execute(this::playDefaultFeedback);
+                }
+            });
+        } else {
+            playDefaultFeedback();
+        }
+    }
+
+    private void playDefaultFeedback() {
         if (msdlFeedback()) {
             mMSDLPlayerWrapper.playToken(MSDLToken.SWIPE_THRESHOLD_INDICATOR);
         } else {
