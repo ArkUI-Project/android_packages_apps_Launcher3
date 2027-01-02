@@ -63,7 +63,6 @@ import com.android.launcher3.LauncherFiles;
 import com.android.launcher3.R;
 import com.android.launcher3.display.DisplayController;
 import com.android.launcher3.display.LauncherDisplayInfo;
-import com.android.launcher3.lineage.LineageUtils;
 import com.android.launcher3.lineage.trust.TrustAppsActivity;
 import com.android.launcher3.util.SafeCloseable;
 import com.android.launcher3.util.SettingsCache;
@@ -105,6 +104,13 @@ public class SettingsActivity extends FragmentActivity
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        if ("com.android.launcher3.action.TRUST_APPS".equals(getIntent().getAction())) {
+            // The hidden-app page authenticates itself before loading its private database.
+            startActivity(new Intent(this, TrustAppsActivity.class));
+            finish();
+            return;
+        }
+
         setContentView(R.layout.settings_activity);
 
         setActionBar(findViewById(R.id.action_bar));
@@ -374,11 +380,7 @@ public class SettingsActivity extends FragmentActivity
                             launcherApps.isPackageEnabled(SUGGESTIONS_PACKAGE, myUserHandle());
                 case KEY_TRUST_APPS:
                     preference.setOnPreferenceClickListener(p -> {
-                        LineageUtils.showLockScreen(getActivity(),
-                                getString(R.string.trust_apps_manager_name), () -> {
-                            Intent intent = new Intent(getActivity(), TrustAppsActivity.class);
-                            startActivity(intent);
-                        });
+                        startActivity(new Intent(getActivity(), TrustAppsActivity.class));
                         return true;
                     });
                     return true;

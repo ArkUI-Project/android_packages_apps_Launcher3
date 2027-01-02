@@ -57,6 +57,9 @@ public class FolderInfo extends CollectionInfo {
     public static final int FLAG_MULTI_PAGE_ANIMATION = 0x00000004;
 
     public static final int FLAG_MANUAL_FOLDER_NAME = 0x00000008;
+    // Preserve the A16 bit when restoring the launcher database.
+    public static final int FLAG_PRIVACY_LOCKED = 0x00000100;
+
 
     /**
      * Different states of folder label.
@@ -135,6 +138,10 @@ public class FolderInfo extends CollectionInfo {
     public void onAddToDatabase(@NonNull ContentWriter writer) {
         super.onAddToDatabase(writer);
         writer.put(LauncherSettings.Favorites.OPTIONS, options);
+    }
+
+    public boolean isPrivacyLocked() {
+        return hasOption(FLAG_PRIVACY_LOCKED);
     }
 
     public boolean hasOption(int optionFlag) {

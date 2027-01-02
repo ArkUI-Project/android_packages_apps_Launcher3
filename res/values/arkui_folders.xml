@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Copyright (C) 2026 The ArkUI Project; SPDX-License-Identifier: Apache-2.0 -->
+<resources>
+    <string name="folder_action_open">Open</string>
+    <string name="folder_action_lock">Lock folder</string>
+    <string name="folder_action_unlock">Remove folder lock</string>
+    <string name="folder_locked_description">Locked folder: %1$s. Verify your privacy password to open.</string>
+    <string name="folder_lock_enabled">Folder locked with your privacy password</string>
+    <string name="folder_lock_removed">Folder lock removed</string>
+</resources>

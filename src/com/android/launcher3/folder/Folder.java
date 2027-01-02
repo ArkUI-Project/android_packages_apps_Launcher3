@@ -721,6 +721,7 @@ public class Folder extends AbstractFloatingView implements ClipPathView, DragSo
      * Opens the folder as part of a drag operation
      */
     public void beginExternalDrag() {
+        if (mInfo.isPrivacyLocked()) return;
         mIsExternalDrag = true;
         mIsDragInProgress = true;
 
@@ -741,6 +742,10 @@ public class Folder extends AbstractFloatingView implements ClipPathView, DragSo
      * is played.
      */
     public void animateOpen() {
+        if (mInfo.isPrivacyLocked()) {
+            mFolderIcon.authenticatePrivacy(() -> animateOpen(mInfo.getContents(), 0));
+            return;
+        }
         animateOpen(mInfo.getContents(), 0);
     }
 
@@ -752,6 +757,9 @@ public class Folder extends AbstractFloatingView implements ClipPathView, DragSo
     private void animateOpen(List<ItemInfo> items, int pageNo) {
         if (!shouldAnimateOpen(items)) {
             return;
+        }
+        if (mInfo.isPrivacyLocked() && mActivityContext instanceof Launcher launcher) {
+            FolderPrivacy.secure(launcher);
         }
         Folder openFolder = getOpen(mActivityContext);
         closeOpenFolder(openFolder);
@@ -884,7 +892,8 @@ public class Folder extends AbstractFloatingView implements ClipPathView, DragSo
      * Determines whether we should animate the folder opening.
      */
     boolean shouldAnimateOpen(List<ItemInfo> items) {
-        if (items == null || items.size() <= 1) {
+        if (items == null || items.isEmpty()
+                || (items.size() == 1 && !mInfo.isPrivacyLocked())) {
             Log.d(TAG, "Couldn't animate folder open because items is: " + items);
             return false;
         }
@@ -925,6 +934,8 @@ public class Folder extends AbstractFloatingView implements ClipPathView, DragSo
 
     @Override
     protected void handleClose(boolean animate) {
+        // A collapsing folder would otherwise paint its child icons over the locked preview.
+        if (mInfo.isPrivacyLocked()) animate = false;
         if (!animate && mCurrentAnimator != null && mCurrentAnimator.isRunning()) {
             mCurrentAnimator.cancel();
         }
@@ -1059,6 +1070,9 @@ public class Folder extends AbstractFloatingView implements ClipPathView, DragSo
         clearDragInfo();
         setState(STATE_CLOSED);
         mContent.setCurrentPage(0);
+        if (mInfo.isPrivacyLocked() && mActivityContext instanceof Launcher launcher) {
+            FolderPrivacy.releaseAfterCleanFrame(launcher);
+        }
 
         if (Flags.enableExpressiveFolderExpansion()) {
             FolderAnimationSpringBuilderManager.resetLauncherScale(mLauncherDelegate);
@@ -1430,6 +1444,7 @@ public class Folder extends AbstractFloatingView implements ClipPathView, DragSo
     }
 
     void replaceFolderWithFinalItem() {
+        if (mInfo.isPrivacyLocked() && !mInfo.getContents().isEmpty()) return;
         mDestroyed = mLauncherDelegate.replaceFolderWithFinalItem(this);
     }
 

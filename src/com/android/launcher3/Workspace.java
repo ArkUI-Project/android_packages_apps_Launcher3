@@ -1914,7 +1914,8 @@ public class Workspace<T extends View & PageIndicator> extends PagedView<T>
                 if (btv.isDisplaySearchResult()) {
                     dragOptions.preDragEndScale = (float) mAllAppsIconSize / btv.getIconSize();
                 }
-            } else if (((Flags.homeScreenEditImprovements() && child instanceof Poppable)
+            } else if ((child instanceof FolderIcon
+                    || (Flags.homeScreenEditImprovements() && child instanceof Poppable)
                     || HomeScreenFilesUtilsKt.isFileSystemItem(item))
                     && !dragOptions.isAccessibleDrag && !dragOptions.isMouseDrag) {
                 Popup popup = mLauncher.getPopupControllerForHomeScreenItems()

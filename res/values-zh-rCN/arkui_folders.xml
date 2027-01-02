@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Copyright (C) 2026 The ArkUI Project; SPDX-License-Identifier: Apache-2.0 -->
+<resources>
+    <string name="folder_action_open">打开</string>
+    <string name="folder_action_lock">文件夹上锁</string>
+    <string name="folder_action_unlock">解除文件夹上锁</string>
+    <string name="folder_locked_description">已上锁的文件夹：%1$s。验证隐私密码后打开。</string>
+    <string name="folder_lock_enabled">文件夹已使用隐私密码上锁</string>
+    <string name="folder_lock_removed">文件夹已解除上锁</string>
+</resources>

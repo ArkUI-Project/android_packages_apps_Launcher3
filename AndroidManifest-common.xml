@@ -32,6 +32,8 @@
     with some minor changed based on the derivative app.
     -->
 
+    <!-- Keep overlay windows off the authenticated hidden-app management screen. -->
+    <uses-permission android:name="android.permission.HIDE_OVERLAY_WINDOWS" />
     <uses-permission android:name="android.permission.CALL_PHONE" />
     <uses-permission android:name="android.permission.SET_WALLPAPER" />
     <uses-permission android:name="android.permission.SET_WALLPAPER_HINTS" />

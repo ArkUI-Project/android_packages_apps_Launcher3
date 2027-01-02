@@ -19,6 +19,9 @@ package com.android.launcher3.popup
 import android.content.Context
 import android.os.Trace
 import android.view.View
+import com.android.launcher3.Launcher
+import com.android.launcher3.R
+import com.android.launcher3.folder.FolderIcon
 import com.android.launcher3.AppWidgetResizeFrame
 import com.android.launcher3.dragndrop.LauncherDragController
 import com.android.launcher3.model.data.ItemInfo
@@ -47,8 +50,27 @@ class PopupControllerForExtraHomeScreenItems<T>(
                     itemInfo = itemInfo,
                 )
             dragController.addDragListener(container)
-            popupDataRepository.getAllSupportedPopupActions(itemInfo)?.let {
-                container.showForSystemShortcuts(it, activityContext, view)
+            val actions = popupDataRepository.getAllSupportedPopupActions(itemInfo).orEmpty()
+            if (view is FolderIcon && activityContext is Launcher) {
+                val locked = view.mInfo.isPrivacyLocked
+                // Keep edits behind authentication while still supporting workspace drag.
+                fun folderAction(icon: Int, label: Int, run: () -> Unit) =
+                    PopupData(icon, label, PopupCategory.SYSTEM_SHORTCUT) { _, _, _ ->
+                        container.close(false)
+                        dragController.cancelDrag()
+                        view.post { if (view.isAttachedToWindow) run() }
+                    }
+                val open = folderAction(R.drawable.ic_create_new_folder, R.string.folder_action_open) {
+                    view.folder.animateOpen()
+                }
+                val toggle = folderAction(
+                    R.drawable.ic_protected_locked,
+                    if (locked) R.string.folder_action_unlock else R.string.folder_action_lock,
+                ) { view.togglePrivacyLock() }
+                val items = if (locked) listOf(open, toggle) else listOf(open, toggle) + actions
+                container.showForSystemShortcuts(items, activityContext, view)
+            } else if (actions.isNotEmpty()) {
+                container.showForSystemShortcuts(actions, activityContext, view)
             }
             showResizeFrameIfNeeded(activityContext, itemInfo, view)
         } finally {

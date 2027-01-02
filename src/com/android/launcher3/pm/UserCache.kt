@@ -145,6 +145,7 @@ constructor(
                                 null -> UserType.MAIN
                                 USER_TYPE_PROFILE_MANAGED -> UserType.WORK
                                 USER_TYPE_PROFILE_CLONE -> UserType.CLONED
+                                "org.arkui.usertype.profile.APP_TWIN" -> UserType.CLONED
                                 USER_TYPE_PROFILE_PRIVATE -> UserType.PRIVATE
                                 else -> UserType.MAIN
                             },

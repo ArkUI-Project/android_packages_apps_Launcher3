@@ -111,6 +111,11 @@ public class FolderIcon extends FrameLayout implements FloatingIconViewCompanion
     @Thunk ActivityContext mActivity;
     @Thunk Folder mFolder;
     public FolderInfo mInfo;
+    private boolean mPrivacyPending;
+    private int mPrivacyRequest;
+    private Drawable mPrivacyIcon;
+    private Rect mPrivacyBounds;
+
 
     private final CheckLongPressHelper mLongPressHelper;
     // TODO(b/465247812): Remove this and overridden functions in favor of Kotlin interface
@@ -271,6 +276,46 @@ public class FolderIcon extends FrameLayout implements FloatingIconViewCompanion
         Utilities.scaleRectAboutCenter(outBounds, ICON_OVERLAP_FACTOR);
     }
 
+    public void authenticatePrivacy(Runnable success) {
+        if (mPrivacyPending || !(mActivity instanceof Launcher launcher)) return;
+        mPrivacyPending = true;
+        int request = ++mPrivacyRequest;
+        com.android.launcher3.lineage.LineageUtils.showPrivacyPassword(launcher, () -> {
+            // Settings may deliver its callback before this activity receives onResume.
+            long expires = android.os.SystemClock.elapsedRealtime() + 5000;
+            Runnable ready = () -> {
+                if (request != mPrivacyRequest) return;
+                mPrivacyPending = false;
+                if (isAttachedToWindow() && mFolder != null && !mFolder.isDestroyed()
+                        && launcher.hasBeenResumed()
+                        && android.os.SystemClock.elapsedRealtime() < expires) success.run();
+            };
+            Runnable resumed = () -> post(ready);
+            if (launcher.hasBeenResumed()) post(ready);
+            else launcher.addEventCallback(com.android.launcher3.BaseActivity.EVENT_RESUMED,
+                    resumed);
+            postDelayed(() -> {
+                launcher.removeEventCallback(com.android.launcher3.BaseActivity.EVENT_RESUMED,
+                        resumed);
+                if (request == mPrivacyRequest) mPrivacyPending = false;
+            }, 5000);
+        }, () -> { if (request == mPrivacyRequest) mPrivacyPending = false; });
+    }
+
+    public void togglePrivacyLock() {
+        if (!(mActivity instanceof Launcher launcher)) return;
+        FolderInfo target = mInfo;
+        boolean locked = target.isPrivacyLocked();
+        authenticatePrivacy(() -> {
+            if (target != mInfo || target.isPrivacyLocked() != locked) return;
+            target.setOption(FolderInfo.FLAG_PRIVACY_LOCKED, !locked, launcher.getModelWriter());
+            onItemsChanged(false);
+            android.widget.Toast.makeText(getContext(),
+                    locked ? R.string.folder_lock_removed : R.string.folder_lock_enabled,
+                    android.widget.Toast.LENGTH_SHORT).show();
+        });
+    }
+
     public float getBackgroundStrokeWidth() {
         return mBackground.getStrokeWidth();
     }
@@ -284,7 +329,8 @@ public class FolderIcon extends FrameLayout implements FloatingIconViewCompanion
     }
 
     private boolean willAcceptItem(ItemInfo item) {
-        return (willAcceptItemType(item.itemType) && item != mInfo && !mFolder.isOpen());
+        return !mInfo.isPrivacyLocked() && willAcceptItemType(item.itemType)
+                && item != mInfo && !mFolder.isOpen();
     }
 
     public boolean acceptDrop(ItemInfo dragInfo) {
@@ -628,7 +674,7 @@ public class FolderIcon extends FrameLayout implements FloatingIconViewCompanion
 
         if (mCurrentPreviewItems.isEmpty() && !mAnimating) return;
 
-        mPreviewItemManager.draw(canvas);
+        drawFolderPreview(canvas);
 
         if (!mBackground.drawingDelegated()) {
             mBackground.drawBackgroundStroke(canvas);
@@ -637,7 +683,25 @@ public class FolderIcon extends FrameLayout implements FloatingIconViewCompanion
         drawDot(canvas);
     }
 
+    /** Both the workspace and drag previews must conceal the same contents. */
+    public void drawFolderPreview(Canvas canvas) {
+        if (!mInfo.isPrivacyLocked()) {
+            mPreviewItemManager.draw(canvas);
+            return;
+        }
+        if (mPrivacyIcon == null) {
+            mPrivacyIcon = getContext().getDrawable(R.drawable.ic_protected_locked).mutate();
+            mPrivacyBounds = new Rect();
+        }
+        Rect bounds = mPrivacyBounds;
+        mBackground.getBounds(bounds);
+        bounds.inset(bounds.width() / 4, bounds.height() / 4);
+        mPrivacyIcon.setBounds(bounds);
+        mPrivacyIcon.draw(canvas);
+    }
+
     public void drawDot(Canvas canvas) {
+        if (mInfo.isPrivacyLocked()) return;
         if (!mForceHideDot && ((mDotInfo != null && mDotInfo.hasDot()) || mDotScale > 0)) {
             Rect iconBounds = mDotParams.iconBounds;
             // FolderIcon draws the icon to be top-aligned (with padding) & horizontally-centered
@@ -797,6 +861,10 @@ public class FolderIcon extends FrameLayout implements FloatingIconViewCompanion
      * Returns a formatted accessibility title for folder
      */
     public String getAccessiblityTitle(CharSequence title) {
+        if (mInfo.isPrivacyLocked()) {
+            return getContext().getString(R.string.folder_locked_description, title == null
+                    ? getContext().getString(R.string.unnamed_folder) : title);
+        }
         if (title == null) {
             // Avoids "Talkback -> Folder: null" announcement.
             title = getContext().getString(R.string.unnamed_folder);
