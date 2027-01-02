@@ -271,6 +271,7 @@ public class QuickstepLauncher extends Launcher implements RecentsViewContainer,
     private DepthController mDepthController;
     private QuickstepTransitionManager mAppTransitionManager;
     private LauncherUnlockAnimationController mUnlockAnimationController;
+    private WallpaperStatusBar mWallpaperStatusBar;
     private long mActivityLaunchId;
 
     private OverviewActionsView<?> mActionsView;
@@ -713,6 +714,7 @@ public class QuickstepLauncher extends Launcher implements RecentsViewContainer,
     @Override
     public void onDestroy() {
         if (mUnlockAnimationController != null) mUnlockAnimationController.destroy();
+        if (mWallpaperStatusBar != null) mWallpaperStatusBar.destroy();
         if (mAppTransitionManager != null) {
             mAppTransitionManager.onActivityDestroyed();
         }
@@ -874,6 +876,7 @@ public class QuickstepLauncher extends Launcher implements RecentsViewContainer,
         super.onCreate(savedInstanceState);
         if (getDisplayId() == DEFAULT_DISPLAY) {
             mUnlockAnimationController = new LauncherUnlockAnimationController(this);
+            mWallpaperStatusBar = new WallpaperStatusBar(this);
             SystemUiProxy.INSTANCE.get(this).setLauncherUnlockAnimationController(
                     getComponentName().getClassName(), mUnlockAnimationController);
             getDragLayer().recreateControllers();

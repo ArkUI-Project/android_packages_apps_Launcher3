@@ -164,7 +164,7 @@ public class FrostedSurfaceDrawable extends GradientDrawable
     private void updateFill() {
         boolean dark = ColorUtils.calculateLuminance(mSurfaceColor | 0xff000000) < .35;
         int alpha = mBlurred
-                ? (mAdvancedMaterial ? (dark ? 104 : 84) : (dark ? 184 : 156))
+                ? (mAdvancedMaterial ? (dark ? 150 : 84) : (dark ? 184 : 156))
                 : 242;
         super.setColor(ColorUtils.setAlphaComponent(mSurfaceColor,
                 Math.round(alpha * mTintOpacity)));

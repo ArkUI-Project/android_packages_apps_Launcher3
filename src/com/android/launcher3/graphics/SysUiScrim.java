@@ -87,6 +87,7 @@ public class SysUiScrim implements View.OnAttachStateChangeListener {
     private final View mRoot;
     private final StatefulContainer mContainer;
     private final boolean mHideSysUiScrim;
+    private boolean mTopScrimAllowed = true;
     private boolean mSkipScrimAnimationForTest = false;
 
     private boolean mAnimateScrimOnNextDraw = false;
@@ -115,6 +116,13 @@ public class SysUiScrim implements View.OnAttachStateChangeListener {
         }
     }
 
+    /** Dark icons on a bright wallpaper don't need the dark strip behind them. */
+    public void setTopScrimAllowed(boolean allowed) {
+        if (mTopScrimAllowed == allowed) return;
+        mTopScrimAllowed = allowed;
+        mRoot.invalidate();
+    }
+
     /**
      * Draw the top and bottom scrims
      */
@@ -136,7 +144,7 @@ public class SysUiScrim implements View.OnAttachStateChangeListener {
                 mAnimateScrimOnNextDraw = false;
             }
 
-            if (mDrawTopScrim) {
+            if (mDrawTopScrim && mTopScrimAllowed) {
                 canvas.drawBitmap(mTopMaskBitmap, null, mTopMaskRect, mTopMaskPaint);
             }
             if (mDrawBottomScrim) {
