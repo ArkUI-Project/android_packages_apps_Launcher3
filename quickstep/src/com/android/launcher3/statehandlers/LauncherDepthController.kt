@@ -24,6 +24,7 @@ import com.android.launcher3.Flags
 import com.android.launcher3.LauncherState
 import com.android.launcher3.uioverrides.QuickstepLauncher
 import com.android.launcher3.util.ListenableRef
+import com.android.quickstep.util.LiveFrostedBackdrop
 
 /** Controls blur and wallpaper zoom, for the Launcher surface only. */
 class LauncherDepthController(
@@ -69,7 +70,11 @@ class LauncherDepthController(
                 " mCurrentBlur: $mCurrentBlur" +
                 " mLauncher.getDepthBlurTargets(): ${launcher.depthBlurTargets}",
         )
-        launcher.depthBlurTargets.forEach { it.setRenderEffect(blurEffect) }
+        launcher.depthBlurTargets.forEach {
+            // A live blur region cannot follow a parent rendered into a blurred offscreen layer.
+            LiveFrostedBackdrop.setTargetDepthBlurred(it, blurEffect != null)
+            it.setRenderEffect(blurEffect)
+        }
         return shouldBlurWorkspace
     }
 }

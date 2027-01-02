@@ -33,7 +33,7 @@ import java.util.function.Consumer;
 public final class LiveFrostedBackdrop implements FrostedSurfaceDrawable.Backdrop {
     private static final WeakHashMap<View, Boolean> sDepthBlurredViews = new WeakHashMap<>();
 
-    static void setTargetDepthBlurred(View target, boolean blurred) {
+    public static void setTargetDepthBlurred(View target, boolean blurred) {
         if (target == null) return;
         if (blurred) {
             sDepthBlurredViews.put(target, Boolean.TRUE);

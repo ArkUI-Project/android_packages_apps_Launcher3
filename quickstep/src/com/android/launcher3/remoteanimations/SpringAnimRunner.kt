@@ -25,6 +25,7 @@ import com.android.launcher3.Utilities
 import com.android.launcher3.views.ActivityContext
 import com.android.quickstep.util.RectFSpringAnim.OnUpdateListener
 import com.android.quickstep.util.SurfaceTransaction
+import com.android.quickstep.util.SystemBarFollowAnimation
 import com.android.quickstep.util.SurfaceTransactionApplier
 
 /**
@@ -41,6 +42,7 @@ open class SpringAnimRunner
 @JvmOverloads
 constructor(
     private val appTargets: Array<RemoteAnimationTarget>?,
+    private val nonAppTargets: Array<RemoteAnimationTarget>?,
     targetRect: RectF,
     closingWindowStartRect: RectF,
     activityContext: ActivityContext,
@@ -94,7 +96,7 @@ constructor(
         val transaction = SurfaceTransaction()
         for (i in appTargets.indices.reversed()) {
             val target = appTargets[i]
-            val builder = transaction.forSurface(target.leash)
+            val builder = SystemBarFollowAnimation.forTarget(transaction, nonAppTargets, target)
 
             if (target.localBounds != null) {
                 tmpPos[target.localBounds.left] = target.localBounds.top
