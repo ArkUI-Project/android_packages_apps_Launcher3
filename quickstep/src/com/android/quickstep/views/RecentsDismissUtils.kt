@@ -1,4 +1,5 @@
 /*
+ * Modified by the ArkUI Project in 2026 for the Android 17 port.
  * Copyright (C) 2025 The Android Open Source Project
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
@@ -667,6 +668,9 @@ constructor(
             .sortedBy { it.second }
 
     private fun willTaskBeVisibleAfterDismiss(taskView: TaskView, taskTranslation: Int): Boolean {
+        if (recentsView.isTaskVisibleDuringStackDismiss(taskView, taskTranslation.toFloat())) {
+            return true
+        }
         val screenStart = recentsView.pagedOrientationHandler.getPrimaryScroll(recentsView)
         val screenEnd =
             screenStart + recentsView.pagedOrientationHandler.getMeasuredSize(recentsView)

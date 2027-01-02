@@ -1,4 +1,5 @@
 /*
+ * Modified by the ArkUI Project in 2026 for the Android 17 port.
  * Copyright (C) 2017 The Android Open Source Project
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
@@ -396,9 +397,12 @@ constructor(
             applyScale()
         }
 
-    private var dismissTranslationX = 0f
-        set(value) {
+    // The portrait stack reads this offset for every visible card without boxing a Float.
+    var dismissTranslationX = 0f
+        private set(value) {
+            if (field == value) return
             field = value
+            recentsView?.onTaskDismissTranslationChanged(this)
             applyTranslationX()
         }
 
@@ -432,6 +436,13 @@ constructor(
             applyTranslationY()
         }
 
+    var stackScale = 1f
+        private set
+    var stackTranslationX = 0f
+        private set
+    var stackAlpha = 1f
+        private set
+
     private var swipePreviewScale = 1f
     private var swipePreviewTranslationX = 0f
     private var swipePreviewTranslationY = 0f
@@ -448,6 +459,16 @@ constructor(
         applyTranslationY()
     }
 
+    /** Compose with dismissal, grid and fullscreen transforms instead of overwriting them. */
+    fun setStackTransform(scale: Float, translation: Float, alpha: Float) {
+        if (stackScale == scale && stackTranslationX == translation && stackAlpha == alpha) return
+        stackScale = scale
+        stackTranslationX = translation
+        stackAlpha = alpha
+        taskViewAlpha.get(Alpha.Stack.ordinal).value = alpha
+        applyScale()
+        applyTranslationX()
+    }
 
     // The following translation variables should only be used in the same orientation as Launcher.
     private var boxTranslationY = 0f
@@ -698,6 +719,7 @@ constructor(
     }
 
     override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
+        if (ev.action == MotionEvent.ACTION_DOWN && stackAlpha == 0f) return false
         val recentsView = recentsView ?: return false
         val splitSelectStateController = recentsView.splitSelectController
         // Disable taps for split selection animation unless we have a task not being selected
@@ -1798,6 +1820,7 @@ constructor(
         val scale =
             persistentScale *
                 dismissScale *
+                stackScale *
                 swipePreviewScale *
                 animateToIconScale *
                 Utilities.mapRange(modalness, 1f, modalScale)
@@ -1813,6 +1836,7 @@ constructor(
                 taskResistanceTranslationX +
                 splitSelectTranslationX +
                 gridEndTranslationX +
+                stackTranslationX +
                 persistentTranslationX +
                 animateToIconTranslationX
         translationX = baseTranslation * swipePreviewScale +
@@ -1874,6 +1898,7 @@ constructor(
     }
 
     fun resetPersistentViewTransforms() {
+        setStackTransform(1f, 0f, 1f)
         setSwipePreviewTransform(1f, 0f, 0f)
         nonGridTranslationX = 0f
         gridTranslationX = 0f
@@ -1947,6 +1972,7 @@ constructor(
             Attach,
             Split,
             Modal,
+            Stack,
             AnimateToIcon,
         }
 

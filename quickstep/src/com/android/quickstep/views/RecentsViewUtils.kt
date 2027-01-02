@@ -1,4 +1,5 @@
 /*
+ * Modified by the ArkUI Project in 2026 for the Android 17 port.
  * Copyright (C) 2024 The Android Open Source Project
  *
  * Licensed under the Apache License, Version 2.0 (the "License")
@@ -217,9 +218,9 @@ constructor(
                 }
             } else {
                 val centerPageIndex: Int = recentsView.pageNearestToCenterOfScreen
-                // 2 tasks either side of the central task
+                // Preload the cards that will fan out as the current task is dismissed.
                 val lowerIndex = max(0, centerPageIndex - 2)
-                val upperIndex = centerPageIndex + 2
+                val upperIndex = centerPageIndex + if (recentsView.isStackedRecentsActive) 4 else 2
 
                 recentsView.children
                     .drop(lowerIndex)

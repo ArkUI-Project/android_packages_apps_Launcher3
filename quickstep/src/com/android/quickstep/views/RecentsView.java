@@ -73,6 +73,7 @@ import static com.android.wm.shell.Flags.enableCreateAnyBubble;
 import static java.util.Objects.requireNonNull;
 
 import android.animation.Animator;
+import android.content.SharedPreferences;
 import android.animation.AnimatorListenerAdapter;
 import android.animation.AnimatorSet;
 import android.animation.ObjectAnimator;
@@ -145,6 +146,7 @@ import com.android.launcher3.MotionEventsUtils;
 import com.android.launcher3.PagedView;
 import com.android.launcher3.R;
 import com.android.launcher3.Utilities;
+import com.android.launcher3.settings.RecentsPreferences;
 import com.android.launcher3.anim.AnimatedFloat;
 import com.android.launcher3.anim.AnimatorListeners;
 import com.android.launcher3.anim.PendingAnimation;
@@ -566,6 +568,18 @@ public abstract class RecentsView<
     private boolean mOverviewGridEnabled;
     private boolean mOverviewFullscreenEnabled;
     private boolean mOverviewSelectEnabled;
+    private static final float MAX_STACK_OFFSET = 1f - (float) Math.exp(-3f);
+    private boolean mStackedRecentsActive;
+    private RecentsPreferences mStackMotion;
+    private final SharedPreferences.OnSharedPreferenceChangeListener mStackedRecentsListener =
+            (prefs, key) -> {
+                if (!RecentsPreferences.affectsStack(key)) return;
+                mStackMotion = new RecentsPreferences(prefs);
+                updateStackedTaskTransforms();
+                loadVisibleTaskData();
+                invalidate();
+            };
+
 
     private boolean mShouldClampScrollOffset;
     private final int mClampedScrollOffsetBound;
@@ -716,6 +730,8 @@ public abstract class RecentsView<
 
     @ViewDebug.ExportedProperty(category = "launcher")
     protected float mContentAlpha = 1;
+    private float mStackedTaskLaunchAlpha = 1f;
+    @Nullable private Animator mStackedTaskLaunchAnimator;
     private float mSmallWindowPreviewAlpha = 1f;
     private boolean mSmallWindowPreviewActive;
     private final RectF mSmallWindowPreviewSource = new RectF();
@@ -724,6 +740,7 @@ public abstract class RecentsView<
     private final float[] mSmallWindowPreviewPoints = new float[8];
     private final float[] mSmallWindowPreviewTaskPoints = new float[4];
     private final int[] mSmallWindowPreviewHostLocation = new int[2];
+    private float mSmallWindowFollowProgress;
     private float mSmallWindowRecentsRetreat;
     private float mSmallWindowReleaseProgress;
     @ViewDebug.ExportedProperty(category = "launcher")
@@ -1008,6 +1025,13 @@ public abstract class RecentsView<
     }
 
     @Override
+    protected int getChildDrawingOrder(int childCount, int drawingPosition) {
+        // Newer cards slide in front of older cards. ViewGroup also uses this order for touches.
+        return mStackedRecentsActive ? childCount - drawingPosition - 1
+                : super.getChildDrawingOrder(childCount, drawingPosition);
+    }
+
+    @Override
     protected boolean canScroll(float absVScroll, float absHScroll) {
         if (isModal()) {
             return false;
@@ -1117,6 +1141,11 @@ public abstract class RecentsView<
     @Override
     protected void onAttachedToWindow() {
         super.onAttachedToWindow();
+        SharedPreferences prefs = RecentsPreferences.preferences(getContext());
+        prefs.registerOnSharedPreferenceChangeListener(mStackedRecentsListener);
+        mStackMotion = new RecentsPreferences(prefs);
+        setChildrenDrawingOrderEnabled(true);
+        updateStackedTaskTransforms();
         updateTaskStackListenerState();
         if (!enableLowResThumbnailPreloading()) {
             mRecentsModel.getThumbnailCache().getHighResLoadingState().addCallback(this);
@@ -1139,6 +1168,9 @@ public abstract class RecentsView<
 
     @Override
     protected void onDetachedFromWindow() {
+        RecentsPreferences.preferences(getContext())
+                .unregisterOnSharedPreferenceChangeListener(mStackedRecentsListener);
+        if (getDepthController() != null) getDepthController().setStackedOverviewBlur(0f);
         super.onDetachedFromWindow();
 
         updateTaskStackListenerState();
@@ -1400,7 +1432,10 @@ public abstract class RecentsView<
             return isTaskViewWithinBounds(tv, screenStart, screenEnd, /*taskViewTranslation=*/ 0);
         } else {
             // For now, just check if it's the active task or an adjacent task
-            return Math.abs(indexOfChild(tv) - getNextPage()) <= 1;
+            final int distance = indexOfChild(tv) - getNextPage();
+            return mStackedRecentsActive ? tv.getStackAlpha() > 0f
+                    && distance >= -1 && distance <= 3
+                    : Math.abs(distance) <= 1;
         }
     }
 
@@ -1542,6 +1577,7 @@ public abstract class RecentsView<
             mHelper.startPreloading();
         }
         mOverviewStateEnabled = enabled;
+        updateStackedTaskTransforms();
         updateTaskStackListenerState();
         mOrientationState.setRotationWatcherEnabled(enabled);
         if (!enabled) {
@@ -2132,6 +2168,7 @@ public abstract class RecentsView<
             taskView.setFullscreenProgress(mFullscreenProgress);
         }
         mClearAllButton.setFullscreenProgress(fullscreenProgress);
+        updateStackedTaskTransforms();
 
         // Fade out the actions view quickly (0.1 range)
         mActionsView.getFullscreenAlpha().updateValue(
@@ -2347,7 +2384,9 @@ public abstract class RecentsView<
     protected boolean computeScrollHelper() {
         boolean scrolling = super.computeScrollHelper();
         boolean isFlingingFast = false;
-        updateCurveProperties();
+        // onScrollChanged already updated the stack before dispatching live tile changes.
+        // computeScrollHelper also runs on frames where the scroll position did not change.
+        updateClearAllButtonOnScroll();
         if (scrolling || isHandlingTouch()) {
             if (scrolling) {
                 // Check if we are flinging quickly to disable high res thumbnail loading
@@ -2396,10 +2435,13 @@ public abstract class RecentsView<
         return mActionsView;
     }
 
-    /**
-     * Scales and adjusts translation of adjacent pages as if on a curved carousel.
-     */
+    /** Refresh after a layout or task animation that can move cards without scrolling. */
     public void updateCurveProperties() {
+        updateClearAllButtonOnScroll();
+        updateStackedTaskTransforms();
+    }
+
+    private void updateClearAllButtonOnScroll() {
         if (getPageCount() == 0 || getPageAt(0).getMeasuredWidth() == 0) {
             return;
         }
@@ -2408,6 +2450,110 @@ public abstract class RecentsView<
 
         // Clear all button alpha was set by the previous line.
         mActionsView.getIndexScrollAlpha().updateValue(1 - mClearAllButton.getScrollAlpha());
+    }
+
+    private void updateStackedTaskTransforms() {
+        if (mContainer == null || mClearAllButton == null) {
+            return;
+        }
+        DeviceProfile dp = mContainer.getDeviceProfile();
+        boolean wasActive = mStackedRecentsActive;
+        mStackedRecentsActive = mStackMotion != null && mStackMotion.stacked
+                && !dp.getDeviceProperties().isLargeScreen()
+                && !dp.getDeviceProperties().isLandscape()
+                && getPagedOrientationHandler() == RecentsPagedOrientationHandler.PORTRAIT
+                && !showAsGrid() && !isSplitSelectionActive();
+        // Reset once on leaving the stack, then leave A17's regular grid path untouched.
+        if (!wasActive && !mStackedRecentsActive) return;
+        final float amount = getStackedTaskTransformAmount() * (1f - mSmallWindowFollowProgress);
+        final int scroll = getPagedOrientationHandler().getPrimaryScroll(this);
+        getTaskViews().forEachWithIndexInParent((index, task) ->
+                updateStackedTaskTransform(task, index, scroll, amount));
+        updateStackedLiveTileTransforms();
+        updateOverviewBlur();
+    }
+
+    public boolean isStackedRecentsActive() {
+        return mStackedRecentsActive;
+    }
+
+    private void updateOverviewBlur() {
+        if (getDepthController() != null) {
+            getDepthController().setStackedOverviewBlur(mOverviewStateEnabled
+                    ? getStackedTaskTransformAmount() * mContentAlpha : 0f);
+        }
+    }
+
+    private float getStackedTaskTransformAmount() {
+        return mStackedRecentsActive
+                ? (1f - Utilities.boundToRange(mFullscreenProgress, 0f, 1f))
+                        * (1f - mGridProgress) * (1f - mTaskModalness) : 0f;
+    }
+
+    /** Whether a single task is launching from the overlapping phone layout. */
+    public boolean isStackedTaskLaunch(TaskView taskView) {
+        return getStackedTaskTransformAmount() > 0f
+                && !taskView.containsMultipleTasks() && !(taskView instanceof DesktopTaskView);
+    }
+
+    private void updateStackedTaskTransform(TaskView task, int index, int scroll, float amount) {
+        if (amount == 0f || task.getWidth() == 0 || !isPageScrollsInitialized()) {
+            task.setStackTransform(1f, 0f, 1f);
+            return;
+        }
+        final float direction = mIsRtl ? -1f : 1f;
+        final float stride = Math.max(1f, task.getWidth() + getPageSpacing());
+        // Reflow is expressed in carousel pages. Compress its translation together with the
+        // page offset; adding a full-page dismissal offset after stacking moves every card away.
+        final float offset = getScrollForPage(index) - scroll + task.getDismissTranslationX();
+        final float position = direction * offset / stride;
+        final float behind = Math.max(0f, position);
+        // Only the three exposed cards need the exponential curve at full stack depth.
+        final float stackedOffset = behind == 0f ? offset
+                : direction * task.getWidth() * mStackMotion.stackSpacing
+                        * (behind >= 3f ? MAX_STACK_OFFSET : 1f - (float) Math.exp(-behind));
+        final float scale = 1f - mStackMotion.stackScaleStep * Math.min(3f, behind) * amount;
+        final float alpha = 1f - Utilities.boundToRange(behind - 2f, 0f, 1f) * amount;
+        task.setStackTransform(scale, (stackedOffset - offset) * amount, alpha);
+    }
+
+    /** Keep both spring and gesture-driven dismissals in the stack's coordinate space. */
+    void onTaskDismissTranslationChanged(TaskView task) {
+        if (!mStackedRecentsActive) return;
+        int index = indexOfChild(task);
+        if (index < 0) return;
+        updateStackedTaskTransform(task, index,
+                getPagedOrientationHandler().getPrimaryScroll(this),
+                getStackedTaskTransformAmount() * (1f - mSmallWindowFollowProgress));
+        if (task.isRunningTask() && mEnableDrawingLiveTile) {
+            updateStackedLiveTileTransforms();
+        }
+    }
+
+    /** Include cards that become visible as the stack closes a dismissed task's gap. */
+    boolean isTaskVisibleDuringStackDismiss(TaskView task, float translation) {
+        if (!mStackedRecentsActive || !isPageScrollsInitialized()) return false;
+        int index = indexOfChild(task);
+        if (index < 0) return false;
+        float direction = mIsRtl ? -1f : 1f;
+        float stride = Math.max(1f, task.getWidth() + getPageSpacing());
+        float offset = getScrollForPage(index)
+                - getPagedOrientationHandler().getPrimaryScroll(this);
+        float start = direction * offset / stride;
+        float end = direction * (offset + translation) / stride;
+        return Math.min(start, end) < 3f && Math.max(start, end) > -1f;
+    }
+
+    private void updateStackedLiveTileTransforms() {
+        runActionOnRemoteHandles(handle -> {
+            RemoteAnimationTargets targets = handle.getTransformParams().getTargetSet();
+            TaskView task = targets == null ? null
+                    : getTaskViewByTaskId(targets.getFirstAppTargetTaskId());
+            handle.getTaskViewSimulator().setStackTransform(
+                    task == null ? 1f : task.getStackScale(),
+                    task == null ? 0f : task.getStackTranslationX(),
+                    task == null ? 1f : task.getStackAlpha());
+        });
     }
 
     @Override
@@ -3290,6 +3436,7 @@ public abstract class RecentsView<
             taskView.setGridProgress(gridProgress);
         }
         mClearAllButton.setGridProgress(gridProgress);
+        updateStackedTaskTransforms();
     }
 
     private void setTaskThumbnailSplashAlpha(float taskThumbnailSplashAlpha) {
@@ -3660,7 +3807,7 @@ public abstract class RecentsView<
     }
 
     private float getVisibleContentAlpha() {
-        return mContentAlpha * mSmallWindowPreviewAlpha;
+        return mContentAlpha * mSmallWindowPreviewAlpha * mStackedTaskLaunchAlpha;
     }
 
     /** Keep adjacent cards attached to the dragged app, then let them recede on selection. */
@@ -3672,6 +3819,11 @@ public abstract class RecentsView<
         mSmallWindowPreviewBounds.set(bounds);
         mSmallWindowRecentsRetreat = Utilities.boundToRange(retreat, 0f, 1f);
         mSmallWindowReleaseProgress = Utilities.boundToRange(releaseProgress, 0f, 1f);
+        if (mSmallWindowFollowProgress != followProgress) {
+            mSmallWindowFollowProgress = followProgress;
+            // Held cards fan out into a row; restore the configured stack after the gesture.
+            updateStackedTaskTransforms();
+        }
         // Several spring axes can update during one frame. Apply their final combined pose
         // once in dispatchDraw instead of updating every TaskView for every axis callback.
         invalidate();
@@ -3750,11 +3902,13 @@ public abstract class RecentsView<
         if (mSmallWindowPreviewSource.isEmpty()) return;
         mSmallWindowPreviewSource.setEmpty();
         mSmallWindowPreviewBounds.setEmpty();
+        mSmallWindowFollowProgress = 0f;
         mSmallWindowRecentsRetreat = 0f;
         mSmallWindowReleaseProgress = 0f;
         for (TaskView task : getTaskViews()) {
             task.setSwipePreviewTransform(1f, 0f, 0f);
         }
+        updateStackedTaskTransforms();
     }
 
     /** Independent mask: the attach animation remains the owner of overview visibility. */
@@ -3795,11 +3949,12 @@ public abstract class RecentsView<
             mEmptyMessagePaint.setAlpha(alphaInt);
             mEmptyIcon.setAlpha(alphaInt);
         }
+        updateOverviewBlur();
         mActionsView.getContentAlpha().updateValue(alpha);
 
         // Keep the surface applier attached while the preview owns the live app. Individual
         // task cards can be fully invisible without disabling its render callback.
-        if (alpha > 0 || mSmallWindowPreviewActive) {
+        if (alpha > 0 || mSmallWindowPreviewActive || mStackedTaskLaunchAnimator != null) {
             setVisibility(VISIBLE);
         } else if (!mFreezeViewVisibility) {
             setVisibility(INVISIBLE);
@@ -3816,6 +3971,7 @@ public abstract class RecentsView<
             mFreezeViewVisibility = freezeViewVisibility;
             if (!mFreezeViewVisibility) {
                 setVisibility(getVisibleContentAlpha() > 0 || mSmallWindowPreviewActive
+                        || mStackedTaskLaunchAnimator != null
                         ? VISIBLE : INVISIBLE);
             }
         }
@@ -4830,6 +4986,14 @@ public abstract class RecentsView<
      */
     @SuppressLint("Recycle")
     public AnimatorSet createAdjacentPageAnimForTaskLaunch(TaskView taskView) {
+        return createAdjacentPageAnimForTaskLaunch(taskView, true);
+    }
+
+    private AnimatorSet createAdjacentPageAnimForTaskLaunch(
+            TaskView taskView, boolean hasWindowAnimation) {
+        if (hasWindowAnimation && isStackedTaskLaunch(taskView)) {
+            return createStackedTaskLaunchAnimation(taskView);
+        }
         AnimatorSet anim = new AnimatorSet();
 
         int taskIndex = indexOfChild(taskView);
@@ -4921,6 +5085,52 @@ public abstract class RecentsView<
         return anim;
     }
 
+    private AnimatorSet createStackedTaskLaunchAnimation(TaskView taskView) {
+        AnimatorSet anim = new AnimatorSet();
+        ValueAnimator fade = ValueAnimator.ofFloat(0f, 1f);
+        fade.addUpdateListener(animation -> {
+            if (mStackedTaskLaunchAnimator != anim) return;
+            float progress = (float) animation.getAnimatedValue();
+            // The window owns the captured card pose. Do not unstack or parallax the
+            // snapshots underneath it: that would move the source a second time.
+            // Allow the first synchronized leash transaction to land before hiding the card.
+            mStackedTaskLaunchAlpha = 1f - Utilities.boundToRange(
+                    (progress - .12f) / .18f, 0f, 1f);
+            applyContentAlpha();
+        });
+        anim.play(fade);
+        anim.addListener(new AnimatorListenerAdapter() {
+            @Override
+            public void onAnimationStart(Animator animation) {
+                mStackedTaskLaunchAnimator = anim;
+                mStackedTaskLaunchAlpha = 1f;
+                applyContentAlpha();
+                if (!taskView.isRunningTask()) {
+                    mBlurUtils.setDrawLiveTileBelowRecents(true);
+                }
+            }
+
+            @Override
+            public void onAnimationCancel(Animator animation) {
+                finishStackedTaskLaunchAnimation(anim);
+                updateCurveProperties();
+            }
+
+            @Override
+            public void onAnimationEnd(Animator animation) {
+                finishStackedTaskLaunchAnimation(anim);
+            }
+        });
+        return anim;
+    }
+
+    private void finishStackedTaskLaunchAnimation(Animator animation) {
+        if (mStackedTaskLaunchAnimator != animation) return;
+        mStackedTaskLaunchAnimator = null;
+        mStackedTaskLaunchAlpha = 1f;
+        applyContentAlpha();
+    }
+
     /**
      * Returns the scale up required on the view, so that it coves the screen completely
      */
@@ -4957,7 +5167,11 @@ public abstract class RecentsView<
 
         int targetSysUiFlags = taskView.getSysUiStatusNavFlags();
         final boolean[] passedOverviewThreshold = new boolean[]{false};
-        AnimatorSet anim = createAdjacentPageAnimForTaskLaunch(taskView);
+        final boolean stackedWindowLaunch = taskView.isRunningTask()
+                && isStackedTaskLaunch(taskView);
+        // A non-running swipe-down task has no window animator until the gesture finishes;
+        // keep animating its snapshot rather than fading it away.
+        AnimatorSet anim = createAdjacentPageAnimForTaskLaunch(taskView, taskView.isRunningTask());
         anim.play(new AnimatedFloat(v -> {
             // Once we pass a certain threshold, update the sysui flags to match the target
             // tasks' flags
@@ -4985,9 +5199,15 @@ public abstract class RecentsView<
         mPendingAnimation = new PendingAnimation(duration);
         mPendingAnimation.add(anim);
         if (taskView.isRunningTask()) {
-            runActionOnRemoteHandles(
-                    remoteTargetHandle -> remoteTargetHandle.getTaskViewSimulator()
-                            .addOverviewToAppAnim(mPendingAnimation, interpolator));
+            runActionOnRemoteHandles(handle -> {
+                TaskViewSimulator simulator = handle.getTaskViewSimulator();
+                if (stackedWindowLaunch) {
+                    simulator.addStackedLaunchAnimation(mPendingAnimation, interpolator,
+                            taskView.getStackScale(), taskView.getStackTranslationX(),
+                            taskView.getStackAlpha());
+                }
+                simulator.addOverviewToAppAnim(mPendingAnimation, interpolator);
+            });
             mPendingAnimation.addOnFrameCallback(this::redrawLiveTile);
         }
         mPendingAnimation.addListener(new AnimatorListenerAdapter() {
@@ -5016,6 +5236,7 @@ public abstract class RecentsView<
                 mContainer.getStatsLogManager().logger().withItemInfo(taskView.getItemInfo())
                         .log(LAUNCHER_TASK_LAUNCH_SWIPE_DOWN);
             } else {
+                if (stackedWindowLaunch) finishStackedTaskLaunchAnimation(anim);
                 onTaskLaunchAnimationEnd(false);
             }
             mPendingAnimation = null;
@@ -5714,6 +5935,7 @@ public abstract class RecentsView<
      */
     private void setTaskModalness(float modalness) {
         mTaskModalness = modalness;
+        updateStackedTaskTransforms();
         updatePageOffsets();
         if (getSelectedTaskView() != null) {
             for (TaskView taskView : getTaskViews()) {
@@ -5914,6 +6136,7 @@ public abstract class RecentsView<
     @Override
     protected void onScrollChanged(int l, int t, int oldl, int oldt) {
         super.onScrollChanged(l, t, oldl, oldt);
+        updateStackedTaskTransforms();
         dispatchScrollChanged();
     }
 

@@ -1,4 +1,5 @@
 /*
+ * Modified by the ArkUI Project in 2026 for the Android 17 port.
  * Copyright (C) 2026 The ArkUI Project
  * SPDX-License-Identifier: Apache-2.0
  */
@@ -33,6 +34,7 @@ import androidx.dynamicanimation.animation.SpringForce;
 import com.android.internal.arkui.SmallWindowBounds;
 import com.android.internal.graphics.drawable.BackgroundBlurDrawable;
 import com.android.launcher3.Utilities;
+import com.android.launcher3.settings.RecentsPreferences;
 import com.android.quickstep.RemoteTargetGluer.RemoteTargetHandle;
 import com.android.quickstep.util.SurfaceTransaction.SurfaceProperties;
 import com.android.quickstep.views.RecentsView;
@@ -67,8 +69,7 @@ public final class SmallWindowSwipePreview implements TransformParams.BuilderPro
     private final Consumer<Boolean> mBlurListener;
     private final Runnable mOnVisualUpdate;
     // A16 gesture thresholds are fractions of the portrait display height.
-    private static final float TARGET_START = .32f;
-    private static final float TARGET_RANGE = .10f;
+    private final RecentsPreferences mMotion;
     private final boolean mWasBelowRecents;
     private final SpringAnimation mSplitSpring;
     private final SpringAnimation mWindowSpring;
@@ -137,6 +138,8 @@ public final class SmallWindowSwipePreview implements TransformParams.BuilderPro
     public SmallWindowSwipePreview(Context context, RemoteTargetHandle handle,
             RemoteAnimationTarget task, View overlayHost, boolean canSplit,
             Runnable onVisualUpdate) {
+        // Keep the targets stable for the entire pointer sequence.
+        mMotion = new RecentsPreferences(RecentsPreferences.preferences(context));
         mHandle = handle;
         mTask = task;
         mOverlayHost = overlayHost;
@@ -301,8 +304,8 @@ public final class SmallWindowSwipePreview implements TransformParams.BuilderPro
         mPointerX = x;
         mPointerY = y;
         // The reference introduces the targets as the overview card approaches half-screen width.
-        mVisibility = clamp((distance / mHeight - TARGET_START)
-                / TARGET_RANGE);
+        mVisibility = clamp((distance / mHeight - mMotion.swipeTargetStart)
+                / mMotion.swipeTargetRange);
         mVisibility = mVisibility * mVisibility * (3f - 2f * mVisibility);
         // Once picked up, keep the same drag origin until release. Fading or changing targets
         // must not blend the app back to overview, or reset its origin under a moving finger.
@@ -567,7 +570,7 @@ public final class SmallWindowSwipePreview implements TransformParams.BuilderPro
         mTargets.freeze();
         detachTransform();
         mTargetFade = ValueAnimator.ofFloat(mVisibility, 0f);
-        mTargetFade.setDuration(100L);
+        mTargetFade.setDuration(mMotion.swipeTargetFade);
         mTargetFade.setInterpolator(com.android.app.animation.Interpolators.FAST_OUT_SLOW_IN);
         mTargetFade.addUpdateListener(animation -> {
             mVisibility = (float) animation.getAnimatedValue();

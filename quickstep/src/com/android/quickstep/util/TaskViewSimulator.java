@@ -115,6 +115,33 @@ public class TaskViewSimulator implements TransformParams.BuilderProxy {
     public final AnimatedFloat recentsViewScroll = new AnimatedFloat();
 
     // Cached calculations
+    private float mStackScale = 1f;
+    private float mStackTranslationX;
+    private float mStackAlpha = 1f;
+
+    public void setStackTransform(float scale, float translation, float alpha) {
+        mStackScale = scale;
+        mStackTranslationX = translation;
+        mStackAlpha = alpha;
+    }
+
+    /** Keep the app surface in the same coordinates as the stacked thumbnail on frame one. */
+    public void addStackedLaunchAnimation(PendingAnimation animation, TimeInterpolator interpolator,
+            float scale, float translation, float alpha) {
+        setStackTransform(scale, translation, alpha);
+        // Return the page scroll and its stack correction to zero together. Otherwise a
+        // launch from a rear card flies offscreen as the window approaches fullscreen.
+        animation.setFloat(recentsViewScroll, AnimatedFloat.VALUE, 0f, interpolator);
+        animation.addOnFrameCallback(() -> {
+            float progress = Utilities.boundToRange(fullScreenProgress.value, 0f, 1f);
+            setStackTransform(Utilities.mapRange(progress, scale, 1f),
+                    translation * (1f - progress), Utilities.mapRange(progress, alpha, 1f));
+        });
+        animation.addEndListener(success -> {
+            if (success) setStackTransform(1f, 0f, 1f);
+        });
+    }
+
     private boolean mLayoutValid = false;
     private int mOrientationStateId;
     private SplitBounds mSplitBounds;
@@ -463,7 +490,7 @@ public class TaskViewSimulator implements TransformParams.BuilderProxy {
 
         float fullScreenProgress = Utilities.boundToRange(this.fullScreenProgress.value, 0, 1);
         mCurrentFullscreenParams.setProgress(fullScreenProgress, recentsViewScale.value,
-                carouselScale.value);
+                carouselScale.value * mStackScale);
 
         // Apply thumbnail matrix
         float taskWidth = mTaskRect.width();
@@ -485,6 +512,13 @@ public class TaskViewSimulator implements TransformParams.BuilderProxy {
             }
         }
 
+        // TaskView scales its contents before applying dismissal/neighbor translations. Keep
+        // the live surface in the same space so reflow is not scaled a second time.
+        // The legacy carousel does not populate mCarouselTaskSize. Its cards still scale
+        // around their centers, rather than the origin of the display.
+        Rect stackBounds = mCarouselTaskSize.isEmpty() ? mFullTaskSize : mCarouselTaskSize;
+        mMatrix.postScale(mStackScale, mStackScale,
+                stackBounds.exactCenterX(), stackBounds.exactCenterY());
         mOrientationState.getOrientationHandler().setPrimary(mMatrix, MATRIX_POST_TRANSLATE,
                 taskPrimaryTranslation.value);
         mOrientationState.getOrientationHandler().setSecondary(mMatrix, MATRIX_POST_TRANSLATE,
@@ -494,6 +528,8 @@ public class TaskViewSimulator implements TransformParams.BuilderProxy {
         mMatrix.postScale(carouselScale.value, carouselScale.value,
                 mIsRecentsRtl ? mCarouselTaskSize.right : mCarouselTaskSize.left,
                 mCarouselTaskSize.top);
+
+        mMatrix.postTranslate(mStackTranslationX, 0f);
 
         mOrientationState.getOrientationHandler().setPrimary(
                 mMatrix, MATRIX_POST_TRANSLATE, recentsViewScroll.value);
@@ -551,6 +587,8 @@ public class TaskViewSimulator implements TransformParams.BuilderProxy {
         builder.setMatrix(mMatrix)
                 .setWindowCrop(mTmpCropRect)
                 .setCornerRadius(getCurrentCornerRadius());
+
+        if (mStackAlpha != 1f) builder.setAlpha(params.getTargetAlpha() * mStackAlpha);
 
         if (mGestureTransform != null) {
             mGestureTransform.onBuildTargetParams(builder, app, params);

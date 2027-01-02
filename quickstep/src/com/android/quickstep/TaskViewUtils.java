@@ -1,4 +1,5 @@
 /*
+ * Modified by the ArkUI Project in 2026 for the Android 17 port.
  * Copyright (C) 2019 The Android Open Source Project
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
@@ -265,6 +266,7 @@ public final class TaskViewUtils {
             remoteTargetHandle.getTransformParams().setSyncTransactionApplier(applier);
         }
 
+        final boolean stackedLaunch = recentsView.isStackedTaskLaunch(taskView);
         RemoteTargetHandle[] topMostSimulators = null;
 
         // TVSs already initialized from the running task, no need to re-init
@@ -275,6 +277,14 @@ public final class TaskViewUtils {
 
         for (RemoteTargetHandle targetHandle : remoteTargetHandles) {
             TaskViewSimulator tvsLocal = targetHandle.getTaskViewSimulator();
+            if (stackedLaunch) {
+                tvsLocal.addStackedLaunchAnimation(out, TOUCH_RESPONSE,
+                        taskView.getStackScale(), taskView.getStackTranslationX(),
+                        taskView.getStackAlpha());
+                out.addEndListener(success -> {
+                    if (!success) recentsView.updateCurveProperties();
+                });
+            }
             out.setFloat(tvsLocal.fullScreenProgress,
                     AnimatedFloat.VALUE, 1, TOUCH_RESPONSE);
             out.setFloat(tvsLocal.recentsViewScale,
@@ -290,6 +300,7 @@ public final class TaskViewUtils {
                         showTransaction.getTransaction().show(targets.apps[i].leash);
                     }
                     applier.scheduleApply(showTransaction);
+                    if (stackedLaunch) return;
 
                     taskView.getThumbnailBounds(TEMP_THUMBNAIL_BOUNDS, /*relativeToDragLayer=*/
                             true);
@@ -349,7 +360,8 @@ public final class TaskViewUtils {
         }
 
         int taskIndex = recentsView.indexOfChild(taskView);
-        boolean parallaxCenterAndAdjacentTask = !dp.getDeviceProperties().isLargeScreen()
+        boolean parallaxCenterAndAdjacentTask = !stackedLaunch
+                && !dp.getDeviceProperties().isLargeScreen()
                 && taskIndex != recentsView.getCurrentPage();
         if (!skipViewChanges && parallaxCenterAndAdjacentTask && topMostSimulators != null) {
             out.addFloat(taskView, VIEW_ALPHA, 1, 0, clampToProgress(LINEAR, 0.2f, 0.4f));
@@ -863,7 +875,7 @@ public final class TaskViewUtils {
             tvsLocal.recentsViewScroll.value = scrollOffset;
             tvsLocal.taskSecondaryTranslation.value = gridTranslationY;
 
-            if (taskView instanceof DesktopTaskView) {
+            if (taskView instanceof DesktopTaskView || recentsView.isStackedTaskLaunch(taskView)) {
                 handle.getTransformParams().setTargetAlpha(1f);
             } else {
                 // Fade in the task during the initial 20% of the animation

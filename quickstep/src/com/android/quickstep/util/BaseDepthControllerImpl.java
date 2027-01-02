@@ -1,4 +1,5 @@
 /*
+ * Modified by the ArkUI Project in 2026 for the Android 17 port.
  * Copyright (C) 2022 The Android Open Source Project
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
@@ -98,6 +99,15 @@ public class BaseDepthControllerImpl<
      * @see android.service.wallpaper.WallpaperService.Engine#onZoomChanged(float)
      */
     private float mDepth;
+    private float mStackedOverviewBlur;
+
+    /** Use the existing overview blur surface and observe A17's window-blur restrictions. */
+    public void setStackedOverviewBlur(float amount) {
+        amount = Utilities.boundToRange(amount, 0f, 1f);
+        if (mStackedOverviewBlur == amount) return;
+        mStackedOverviewBlur = amount;
+        applyDepthAndBlur();
+    }
     // Used just for animating wallpaper zoom without affecting blur.
     private final AnimatedFloat mWallpaperZoomOnly = new AnimatedFloat(this::applyDepthAndBlur);
 
@@ -253,7 +263,7 @@ public class BaseDepthControllerImpl<
         boolean hasOpaqueBg = mContainer.getScrimView().isFullyOpaque();
         boolean isSurfaceOpaque = !mHasContentBehindContainer && hasOpaqueBg && !mPauseBlurs;
         // Only use depth for blur, not wallpaper zoom amount in case only zoom is applied.
-        float blurAmount = mapDepthToBlur(mDepth);
+        float blurAmount = Math.max(mapDepthToBlur(mDepth), mStackedOverviewBlur);
         SurfaceControl blurSurface = mBlurSurface != null ? mBlurSurface : mBaseSurface;
 
         int previousBlur = mCurrentBlur;
