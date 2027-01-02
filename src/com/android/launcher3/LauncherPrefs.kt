@@ -263,6 +263,8 @@ constructor(@ApplicationContext private val encryptedContext: Context) {
 
         @JvmField val ALLAPPS_THEMED_ICONS = backedUpItem("pref_allapps_themed_icons", false)
         @JvmField val DRAWER_OPEN_KEYBOARD = backedUpItem("pref_drawer_open_keyboard", false)
+        // Keep existing layouts untouched until the user opts into filling the workspace.
+        @JvmField val STANDARD_DESKTOP = backedUpItem("pref_standard_desktop", false)
         @JvmField val SHOW_ASK_AI = backedUpItem("pref_show_ask_ai", true)
         @JvmField val SHOW_DESKTOP_LABELS = backedUpItem("pref_desktop_show_labels", true)
         @JvmField val SHOW_DRAWER_LABELS = backedUpItem("pref_drawer_show_labels", true)

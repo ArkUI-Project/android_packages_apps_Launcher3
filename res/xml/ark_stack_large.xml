@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-License-Identifier: Apache-2.0 -->
+<appwidget-provider xmlns:android="http://schemas.android.com/apk/res/android"
+    android:minWidth="228dp" android:minHeight="228dp"
+    android:targetCellWidth="4" android:targetCellHeight="4"
+    android:initialLayout="@layout/ark_stack_empty"
+    android:previewLayout="@layout/ark_stack_empty"
+    android:widgetCategory="home_screen" android:resizeMode="none"
+    android:updatePeriodMillis="0" />

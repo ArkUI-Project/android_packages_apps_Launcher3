@@ -28,6 +28,7 @@ import com.android.launcher3.Flags
 import com.android.launcher3.InvariantDeviceProfile
 import com.android.launcher3.InvariantDeviceProfile.OnIDPChangeListener
 import com.android.launcher3.LauncherModel
+import com.android.launcher3.LauncherPrefChangeListener
 import com.android.launcher3.LauncherPrefs
 import com.android.launcher3.Utilities
 import com.android.launcher3.automation.AutomationRepository
@@ -93,6 +94,16 @@ constructor(
 
     fun initialize(model: LauncherModel) {
         initializeDisplayEvents(model)
+
+        val desktopModeListener = LauncherPrefChangeListener { key ->
+            if (key == LauncherPrefs.STANDARD_DESKTOP.sharedPrefKey) {
+                model.forceReload("standardDesktopChanged")
+            }
+        }
+        prefs.addListener(desktopModeListener, LauncherPrefs.STANDARD_DESKTOP)
+        lifeCycle.addCloseable {
+            prefs.removeListener(desktopModeListener, LauncherPrefs.STANDARD_DESKTOP)
+        }
 
         // System changes
         val modelCallbacks = model.newModelCallbacks()

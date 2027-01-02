@@ -195,6 +195,7 @@ public class LauncherWidgetHolder {
      * @param appWidgetId The ID of the app widget to be deleted
      */
     public void deleteAppWidgetId(int appWidgetId) {
+        ArkStackProvider.release(mContext, this, appWidgetId);
         mWidgetHost.deleteAppWidgetId(appWidgetId);
         mViews.remove(appWidgetId);
     }

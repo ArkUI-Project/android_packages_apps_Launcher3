@@ -26,6 +26,7 @@ import android.util.AttributeSet;
 import android.util.Log;
 import android.view.View;
 
+import com.android.launcher3.settings.DesktopMode;
 import com.android.launcher3.accessibility.LauncherAccessibilityDelegate;
 import com.android.launcher3.dragndrop.DragOptions;
 import com.android.launcher3.homescreenfiles.HomeScreenFilesUtils;
@@ -70,7 +71,7 @@ public class DeleteDropTarget extends ButtonDropTarget {
      * @return true for items that should have a "Remove" action in accessibility.
      */
     private boolean supportsAccessibilityDrop(ItemInfo info, View view) {
-        return UtilitiesKt.isPersistedModelItem(info);
+        return DesktopMode.canRemove(getContext(), info) && UtilitiesKt.isPersistedModelItem(info);
     }
 
     @Override
@@ -91,7 +92,7 @@ public class DeleteDropTarget extends ButtonDropTarget {
 
     @Override
     protected boolean supportsDrop(ItemInfo info) {
-        return true;
+        return DesktopMode.canRemove(getContext(), info);
     }
 
     /**

@@ -24,6 +24,9 @@ import android.database.sqlite.SQLiteOpenHelper;
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 
+import java.util.HashSet;
+import java.util.Set;
+
 public class TrustDatabaseHelper extends SQLiteOpenHelper {
     private static final int DATABASE_VERSION = 1;
     private static final String DATABASE_NAME = "trust_apps_db";
@@ -160,6 +163,16 @@ public class TrustDatabaseHelper extends SQLiteOpenHelper {
         } finally {
             db.endTransaction();
         }
+    }
+
+    /** Snapshot for workspace reconciliation, avoiding one database query per icon. */
+    public Set<String> getHiddenPackages() {
+        Set<String> packages = new HashSet<>();
+        try (Cursor cursor = getReadableDatabase().query(TABLE_NAME, new String[]{KEY_PKGNAME},
+                KEY_HIDDEN + " = ?", new String[]{"1"}, null, null, null)) {
+            while (cursor.moveToNext()) packages.add(cursor.getString(0));
+        }
+        return packages;
     }
 
     public boolean isPackageHidden(@NonNull String packageName) {

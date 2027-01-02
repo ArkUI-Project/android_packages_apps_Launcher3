@@ -60,6 +60,7 @@ import com.android.launcher3.Flags;
 import com.android.launcher3.InvariantDeviceProfile;
 import com.android.launcher3.LauncherModel;
 import com.android.launcher3.LauncherPrefs;
+import com.android.launcher3.LauncherSettings;
 import com.android.launcher3.Utilities;
 import com.android.launcher3.automation.AutomationRepository;
 import com.android.launcher3.backuprestore.LauncherRestoreEventLogger;
@@ -92,6 +93,9 @@ import com.android.launcher3.pm.PackageInstallInfo;
 import com.android.launcher3.pm.UserCache;
 import com.android.launcher3.pm.UserCache.CachedUserInfo;
 import com.android.launcher3.pm.UserManagerState;
+import com.android.launcher3.lineage.trust.db.TrustDatabaseHelper;
+import com.android.launcher3.model.tasks.SyncStandardDesktopTask;
+import com.android.launcher3.settings.DesktopMode;
 import com.android.launcher3.shortcuts.ShortcutKey;
 import com.android.launcher3.shortcuts.ShortcutRequest;
 import com.android.launcher3.shortcuts.ShortcutRequest.QueryResult;
@@ -314,6 +318,16 @@ public class LoaderTask implements Runnable {
         }
 
         verifyNotStopped();
+        if (DesktopMode.isStandard(mContext) && Objects.equals(mIDP.dbFile, mDbName)) {
+            Set<String> hidden = TrustDatabaseHelper.getInstance(mContext).getHiddenPackages();
+            if (!hidden.isEmpty()) {
+                mModelTaskController.getModelWriter().deleteItemsFromDatabase(
+                        item -> item.itemType == LauncherSettings.Favorites.ITEM_TYPE_APPLICATION
+                                && item.getTargetComponent() != null
+                                && hidden.contains(item.getTargetComponent().getPackageName()),
+                        "Removing hidden applications from the standard home screen");
+            }
+        }
         mLauncherBinder.bindWorkspace(true /* incrementBindId */, /* isBindSync= */ false);
         logASplit("bindWorkspace finished");
 
@@ -353,6 +367,14 @@ public class LoaderTask implements Runnable {
             Trace.endSection();
         }
         logASplit("loadAllApps finished");
+
+        if (DesktopMode.isStandard(mContext)
+                && Objects.equals(mIDP.dbFile, mDbName)) {
+            // Model tasks run inline on this thread and are discarded until this load commits.
+            com.android.launcher3.util.Executors.MODEL_EXECUTOR.post(() ->
+                    mModel.enqueueModelUpdateTask(
+                            new SyncStandardDesktopTask(mWorkspaceItemSpaceFinder)));
+        }
 
         verifyNotStopped();
         mLauncherBinder.bindAllApps();

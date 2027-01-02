@@ -34,6 +34,7 @@ import com.android.launcher3.BubbleTextView
 import com.android.launcher3.LauncherSettings.Favorites
 import com.android.launcher3.R
 import com.android.launcher3.allapps.AllAppsStore
+import com.android.launcher3.graphics.FrostedSurfaceDrawable
 import com.android.launcher3.dagger.LauncherComponentProvider.appComponent
 import com.android.launcher3.model.data.AppInfo
 import com.android.launcher3.model.data.ItemInfo
@@ -121,6 +122,11 @@ constructor(context: Context, attrs: AttributeSet? = null, defStyleAttr: Int = 0
     override fun getErrorView(): View {
         val view =
             View.inflate(context, R.layout.ose_default_bubbletext_layout, null) as BubbleTextView
+        // Keep the A17 search provider and its click listener. Only replace the fallback surface.
+        view.backgroundTintList = null
+        view.background =
+            FrostedSurfaceDrawable.forSystemTheme(view, context, 28 * resources.displayMetrics.density)
+        view.clipToOutline = true
         val oseInfo = context.appComponent.getOseManager().oseInfo.value
         val osePkg: String? =
             when {

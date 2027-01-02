@@ -31,6 +31,7 @@ import androidx.annotation.Nullable;
 import com.android.launcher3.Launcher;
 import com.android.launcher3.LauncherState;
 import com.android.launcher3.R;
+import com.android.launcher3.settings.DesktopMode;
 import com.android.launcher3.model.data.ItemInfo;
 import com.android.launcher3.popup.PopupData;
 import com.android.launcher3.popup.WorkspaceLongPressOptions;
@@ -78,7 +79,7 @@ public class AccessibilityActionsView extends View implements StateListener<Laun
             return true;
         }
         Launcher l = Launcher.getLauncher(getContext());
-        if (action == R.string.all_apps_button_label) {
+        if (action == R.string.all_apps_button_label && !DesktopMode.isStandard(l)) {
             l.getActivityComponent().getKeyboardStateManager().setLaunchedFromA11y(true);
             l.getStateManager().goToState(ALL_APPS);
             return true;

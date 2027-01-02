@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-License-Identifier: Apache-2.0 -->
+<resources>
+    <string name="ark_stack_title">Widget stack</string>
+    <string name="ark_stack_add">＋ Add a widget</string>
+    <string name="ark_stack_more">Add widget</string>
+    <string name="ark_stack_up">Move up</string>
+    <string name="ark_stack_down">Move down</string>
+    <string name="ark_stack_move">Move to desktop</string>
+    <string name="ark_stack_split">Unstack on desktop</string>
+    <string name="ark_stack_none">No matching widgets available</string>
+    <string name="ark_stack_full">Not enough space on this page</string>
+    <string name="ark_stack_error">Cannot add this widget</string>
+    <string name="ark_stack_delete">Remove from stack</string>
+    <string name="ark_stack_confirm">Delete this widget?</string>
+    <string name="ark_stack_edit">Manage stack</string>
+    <string name="ark_stack_show">Show this card</string>
+    <string name="ark_stack_limit">Up to 8 widgets per stack</string>
+</resources>

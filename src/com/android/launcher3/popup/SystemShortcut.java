@@ -27,6 +27,7 @@ import android.widget.TextView;
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 
+import com.android.launcher3.settings.DesktopMode;
 import com.android.launcher3.AbstractFloatingView;
 import com.android.launcher3.AbstractFloatingViewHelper;
 import com.android.launcher3.DropTargetHandler;
@@ -269,7 +270,9 @@ public abstract class SystemShortcut<T extends ActivityContext> extends ItemInfo
         }
     }
 
-    public static final Factory<ActivityContext> REMOVE = RemoveApp::new;
+    public static final Factory<ActivityContext> REMOVE = (activity, item, view) ->
+            DesktopMode.canRemove(view.getContext(), item)
+                    ? new RemoveApp<>(activity, item, view) : null;
 
     public static class RemoveApp<T extends ActivityContext> extends SystemShortcut<T> {
 

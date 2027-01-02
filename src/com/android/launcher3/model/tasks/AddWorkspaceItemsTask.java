@@ -55,6 +55,7 @@ public class AddWorkspaceItemsTask implements ModelUpdateTask {
 
     @NonNull
     private final List<Supplier<ItemInfo>> mItemList;
+    private final boolean mSyncStandardDesktop;
 
     @NonNull
     private final WorkspaceItemSpaceFinder mItemSpaceFinder;
@@ -65,6 +66,12 @@ public class AddWorkspaceItemsTask implements ModelUpdateTask {
      */
     public AddWorkspaceItemsTask(@NonNull final List<Supplier<ItemInfo>> itemList,
             @NonNull final WorkspaceItemSpaceFinder itemSpaceFinder) {
+        this(itemList, itemSpaceFinder, false);
+    }
+
+    AddWorkspaceItemsTask(List<Supplier<ItemInfo>> itemList,
+            WorkspaceItemSpaceFinder itemSpaceFinder, boolean syncStandardDesktop) {
+        mSyncStandardDesktop = syncStandardDesktop;
         mItemList = itemList;
         mItemSpaceFinder = itemSpaceFinder;
     }
@@ -94,15 +101,14 @@ public class AddWorkspaceItemsTask implements ModelUpdateTask {
                     if (targetPackage == null) continue;
 
                     var user = item.user;
-                    // Short-circuit this logic if a similar icon exists somewhere on the workspace
-                    if (containsAppTarget(dataModel.itemsIdMap, targetPackage, user)
-                            || containsAppTarget(addedItemsFinal, targetPackage, user)) {
-                        continue;
-                    }
-
-                    // b/139663018 Short-circuit this logic if the icon is a system app
-                    if (new ApplicationInfoWrapper(context, targetPackage, item.user).isSystem()) {
-                        continue;
+                    // Standard mode has already deduplicated by component and user, including
+                    // entries inside folders. A single package may expose multiple launchers.
+                    if (!mSyncStandardDesktop) {
+                        if (containsAppTarget(dataModel.itemsIdMap, targetPackage, user)
+                                || containsAppTarget(addedItemsFinal, targetPackage, user)
+                                || new ApplicationInfoWrapper(context, targetPackage, user).isSystem()) {
+                            continue;
+                        }
                     }
 
                     if (item instanceof ItemInfoWithIcon iiwi && iiwi.isArchived()) {

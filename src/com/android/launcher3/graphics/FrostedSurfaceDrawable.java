@@ -28,6 +28,7 @@ import android.provider.Settings;
 import android.view.View;
 import android.view.ViewTreeObserver;
 
+import com.android.launcher3.R;
 import androidx.core.graphics.ColorUtils;
 
 
@@ -88,6 +89,12 @@ public class FrostedSurfaceDrawable extends GradientDrawable
             attachMaterialObserver();
             attachBackdrop();
         }
+    }
+
+    /** Uses the host's system theme even when the owner belongs to a RemoteViews provider. */
+    public static FrostedSurfaceDrawable forSystemTheme(
+            View owner, Context themeContext, float radius) {
+        return forSystemTheme(owner, themeContext, radius, R.color.arkui_widget_surface);
     }
 
     /** Widgets keep a light dynamic palette even when the launcher switches to night mode. */

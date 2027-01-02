@@ -42,6 +42,7 @@ import com.android.launcher3.model.data.WorkspaceItemInfo
 import com.android.launcher3.organizer.creation.screen.ui.OrganizerActivity
 import com.android.launcher3.organizer.creation.screen.ui.foldercreator.FolderCreatorActivity
 import com.android.launcher3.popup.PopupCategory.SYSTEM_SHORTCUT
+import com.android.launcher3.settings.DesktopMode
 import com.android.launcher3.testing.TestLogging
 import com.android.launcher3.testing.shared.TestProtocol
 import com.android.launcher3.views.ActivityContext
@@ -87,19 +88,21 @@ object WorkspaceLongPressOptions {
             )
         }
 
-        add(
-            PopupData(
-                R.drawable.ic_apps,
-                R.string.all_apps_button_label,
-                SYSTEM_SHORTCUT,
-                LAUNCHER_ALL_APPS_TAP_OR_LONGPRESS,
-            ) { ac, _, _ ->
-                (ac as? Launcher)?.apply {
-                    activityComponent.keyboardStateManager.launchedFromA11y = true
-                    stateManager.goToState(LauncherState.ALL_APPS)
+        if (!DesktopMode.isStandard(ctx)) {
+            add(
+                PopupData(
+                    R.drawable.ic_apps,
+                    R.string.all_apps_button_label,
+                    SYSTEM_SHORTCUT,
+                    LAUNCHER_ALL_APPS_TAP_OR_LONGPRESS,
+                ) { ac, _, _ ->
+                    (ac as? Launcher)?.apply {
+                        activityComponent.keyboardStateManager.launchedFromA11y = true
+                        stateManager.goToState(LauncherState.ALL_APPS)
+                    }
                 }
-            }
-        )
+            )
+        }
 
         if (Flags.condoPlanner()) {
             add(

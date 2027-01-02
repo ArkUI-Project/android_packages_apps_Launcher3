@@ -1,7 +1,7 @@
 /*
  * Copyright (C) 2026 The ArkUI Project
  * SPDX-License-Identifier: Apache-2.0
- * Modified for Android 17 to expose only recents and swipe controls.
+ * Modified for Android 17 to share the desktop mode, Ask AI and recents preferences.
  */
 package com.android.launcher3.settings;
 
@@ -19,6 +19,7 @@ import com.android.launcher3.settings.RecentsPreferences.Parameter;
 
 /** Restricted bridge to Launcher's backed-up preferences. */
 public final class DesktopSettingsProvider extends ContentProvider {
+    private static final String STANDARD = "pref_standard_desktop";
     private static final String ASK_AI = "pref_show_ask_ai";
 
     @Override
@@ -42,7 +43,7 @@ public final class DesktopSettingsProvider extends ContentProvider {
                     break;
                 case "reset_recents_preferences":
                     SharedPreferences.Editor edit = prefs.edit()
-                            .remove(RecentsPreferences.STACKED).remove(ASK_AI);
+                            .remove(RecentsPreferences.STACKED).remove(ASK_AI).remove(STANDARD);
                     for (Parameter param : Parameter.values()) edit.remove(param.key);
                     edit.apply();
                     break;
@@ -50,6 +51,7 @@ public final class DesktopSettingsProvider extends ContentProvider {
                     throw new IllegalArgumentException("Unknown desktop setting method");
             }
             Bundle result = new Bundle();
+            result.putBoolean(STANDARD, prefs.getBoolean(STANDARD, false));
             result.putBoolean(ASK_AI, prefs.getBoolean(ASK_AI, true));
             result.putBoolean(RecentsPreferences.STACKED,
                     prefs.getBoolean(RecentsPreferences.STACKED, true));
@@ -63,7 +65,7 @@ public final class DesktopSettingsProvider extends ContentProvider {
     }
 
     private static void put(SharedPreferences.Editor editor, String key, Object value) {
-        if ((RecentsPreferences.STACKED.equals(key) || ASK_AI.equals(key))
+        if ((RecentsPreferences.STACKED.equals(key) || ASK_AI.equals(key) || STANDARD.equals(key))
                 && value instanceof Boolean enabled) {
             editor.putBoolean(key, enabled).apply();
             return;

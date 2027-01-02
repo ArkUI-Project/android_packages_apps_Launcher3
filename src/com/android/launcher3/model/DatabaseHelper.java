@@ -324,7 +324,8 @@ public class DatabaseHelper extends SQLiteOpenHelper implements
                     "itemType=" + Favorites.ITEM_TYPE_APPWIDGET, null, null));
             boolean isAnyWidgetRemoved = false;
             for (int widgetId : allWidgets) {
-                if (!validWidgets.contains(widgetId)) {
+                if (!validWidgets.contains(widgetId)
+                        && !com.android.launcher3.widget.ArkStackProvider.retained(mContext, widgetId)) {
                     try {
                         FileLog.d(TAG, "Deleting widget not found in db: appWidgetId=" + widgetId);
                         holder.deleteAppWidgetId(widgetId);

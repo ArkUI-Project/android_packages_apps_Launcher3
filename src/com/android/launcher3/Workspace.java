@@ -92,6 +92,7 @@ import androidx.annotation.VisibleForTesting;
 import androidx.core.view.ViewCompat;
 
 import com.android.app.animation.Interpolators;
+import com.android.launcher3.widget.ArkWidgetStack;
 import com.android.launcher3.accessibility.AccessibleDragListenerAdapter;
 import com.android.launcher3.accessibility.WorkspaceAccessibilityHelper;
 import com.android.launcher3.anim.PendingAnimation;
@@ -2359,6 +2360,20 @@ public class Workspace<T extends View & PageIndicator> extends PagedView<T>
 
                 // If the item being dropped is a shortcut and the nearest drop
                 // cell also contains a shortcut, then create a folder with the two shortcuts.
+                ArkWidgetStack stack = ArkWidgetStack.target(dropTargetLayout,
+                        mTargetCell, mDragViewVisualCenter, cell);
+                if (stack != null) {
+                    dropTargetLayout.revertTempState();
+                    CellLayout old = getParentCellLayoutForView(cell);
+                    if (old != null) old.removeView(cell);
+                    else d.dragView.detachContentView(false);
+                    stack.adopt((LauncherAppWidgetInfo) cell.getTag());
+                    d.deferDragViewCleanupPostAnimation = false;
+                    if (!mLauncher.isInState(EDIT_MODE)) {
+                        mLauncher.getStateManager().goToState(NORMAL, SPRING_LOADED_EXIT_DELAY);
+                    }
+                    return;
+                }
                 if (createUserFolderIfNecessary(cell, container, dropTargetLayout, mTargetCell,
                         distance, false, d)
                         || addToExistingFolderIfNecessary(cell, dropTargetLayout, mTargetCell,
@@ -2806,6 +2821,12 @@ public class Workspace<T extends View & PageIndicator> extends PagedView<T>
             float targetCellDistance = mDragTargetLayout.getDistanceFromWorkspaceCellVisualCenter(
                     mDragViewVisualCenter[0], mDragViewVisualCenter[1], mTargetCell);
 
+            if (ArkWidgetStack.target(mDragTargetLayout, mTargetCell,
+                    mDragViewVisualCenter, child) != null) {
+                mReorderAlarm.cancelAlarm();
+                mDragTargetLayout.revertTempState();
+                return;
+            }
             manageFolderFeedback(targetCellDistance, d);
 
             boolean nearestDropOccupied = mDragTargetLayout.isNearestDropLocationOccupied((int)
