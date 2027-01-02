@@ -1,4 +1,5 @@
 /*
+ * Modified by the ArkUI Project in 2026 for swipe-to-split handoff and stacked recent apps.
  * Copyright (C) 2017 The Android Open Source Project
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
@@ -193,6 +194,7 @@ import com.android.quickstep.SplitSelectionListener;
 import com.android.quickstep.SystemUiProxy;
 import com.android.quickstep.TaskOverlayFactory;
 import com.android.quickstep.TaskViewUtils;
+import com.android.quickstep.ViewUtils;
 import com.android.quickstep.TopTaskTracker;
 import com.android.quickstep.fallback.RecentsState;
 import com.android.quickstep.orientation.RecentsPagedOrientationHandler;
@@ -209,6 +211,7 @@ import com.android.quickstep.util.GroupTask;
 import com.android.quickstep.util.LayoutUtils;
 import com.android.quickstep.util.RecentsOrientedState;
 import com.android.quickstep.util.SingleTask;
+import com.android.quickstep.util.SmallWindowSwipePreview;
 import com.android.quickstep.util.SplitTask;
 import com.android.quickstep.util.SurfaceTransaction;
 import com.android.quickstep.util.SurfaceTransactionApplier;
@@ -713,6 +716,16 @@ public abstract class RecentsView<
 
     @ViewDebug.ExportedProperty(category = "launcher")
     protected float mContentAlpha = 1;
+    private float mSmallWindowPreviewAlpha = 1f;
+    private boolean mSmallWindowPreviewActive;
+    private final RectF mSmallWindowPreviewSource = new RectF();
+    private final RectF mSmallWindowPreviewBounds = new RectF();
+    private final Rect mSmallWindowPreviewTaskBounds = new Rect();
+    private final float[] mSmallWindowPreviewPoints = new float[8];
+    private final float[] mSmallWindowPreviewTaskPoints = new float[4];
+    private final int[] mSmallWindowPreviewHostLocation = new int[2];
+    private float mSmallWindowRecentsRetreat;
+    private float mSmallWindowReleaseProgress;
     @ViewDebug.ExportedProperty(category = "launcher")
     protected float mFullscreenProgress = 0;
     /**
@@ -753,6 +766,9 @@ public abstract class RecentsView<
      */
     @Nullable
     private TaskView mSplitHiddenTaskView;
+    // Owned only by the ArkUI swipe entry; ordinary overview split selection leaves this null.
+    @Nullable
+    private SmallWindowSwipePreview mSplitSwipePreview;
     @Nullable
     private TaskView mSecondSplitHiddenView;
     @Nullable
@@ -961,6 +977,9 @@ public abstract class RecentsView<
 
     @Override
     protected void dispatchDraw(@NonNull Canvas canvas) {
+        // Recents scale/scroll can change after the live surface callback in the same frame.
+        // Resolve the screen-space pose against the final parent matrix before drawing cards.
+        updateSmallWindowPreviewTransforms();
         // Draw overscroll
         if (mAllowOverScroll && (!mEdgeGlowRight.isFinished() || !mEdgeGlowLeft.isFinished())) {
             final int restoreCount = canvas.save();
@@ -1194,11 +1213,11 @@ public abstract class RecentsView<
             mTaskViewCount++;
         }
         if (mAddDesktopButton != null && child instanceof AddDesktopButton) {
-            mAddDesktopButton.setContentAlpha(mContentAlpha);
+            mAddDesktopButton.setContentAlpha(getVisibleContentAlpha());
         } else if (child instanceof ClearAllButton) {
-            mClearAllButton.setContentAlpha(mContentAlpha);
+            mClearAllButton.setContentAlpha(getVisibleContentAlpha());
         } else {
-            child.setAlpha(mContentAlpha);
+            child.setAlpha(getVisibleContentAlpha());
         }
         // RecentsView is set to RTL in the constructor when system is using LTR. Here we set the
         // child direction back to match system settings.
@@ -2067,7 +2086,7 @@ public abstract class RecentsView<
     protected void resetTaskVisuals(TaskView taskView) {
         taskView.resetViewTransforms();
         taskView.setIconVisibleForGesture(mTaskIconVisible);
-        taskView.setStableAlpha(mContentAlpha);
+        taskView.setStableAlpha(getVisibleContentAlpha());
         taskView.setFullscreenProgress(mFullscreenProgress);
         taskView.setModalness(mTaskModalness);
         taskView.setTaskThumbnailSplashAlpha(mTaskThumbnailSplashAlpha);
@@ -2494,6 +2513,8 @@ public abstract class RecentsView<
             ? extends StatefulContainer<STATE_TYPE>> getStateManager();
 
     public void reset() {
+        setSmallWindowPreviewAlpha(false, 1f);
+        clearSplitSwipePreview();
         Log.d(TAG, "reset - mEnableDrawingLiveTile: " + mEnableDrawingLiveTile
                 + ", mRecentsAnimationController: " + mRecentsAnimationController);
         setCurrentTask(-1);
@@ -2746,6 +2767,7 @@ public abstract class RecentsView<
      * Called when a gesture from an app has finished, and the animation to the target has ended.
      */
     public void onGestureAnimationEnd() {
+        setSmallWindowPreviewAlpha(false, 1f);
         setActiveGestureGroupedTaskInfo(null);
         if (mOrientationState.setGestureActive(false)) {
             updateOrientationHandler(/* forceRecreateDragLayerControllers = */ false);
@@ -3293,6 +3315,7 @@ public abstract class RecentsView<
      * and then animates it into the split position that was desired
      */
     private void createInitialSplitSelectAnimation(PendingAnimation anim) {
+        final SmallWindowSwipePreview swipePreview = mSplitSwipePreview;
         getPagedOrientationHandler().getInitialSplitPlaceholderBounds(mSplitPlaceholderSize,
                 mSplitPlaceholderInset, mContainer.getDeviceProfile(),
                 mSplitSelectStateController.getActiveSplitStagePosition(), mTempRect);
@@ -3320,11 +3343,19 @@ public abstract class RecentsView<
 
         FloatingTaskView firstFloatingTaskView = FloatingTaskView.getFloatingTaskView(mContainer,
                 splitAnimInitProps.getOriginalView(),
-                splitAnimInitProps.getOriginalBitmap(),
+                swipePreview != null && swipePreview.getSnapshot() != null
+                        ? swipePreview.getSnapshot() : splitAnimInitProps.getOriginalBitmap(),
                 splitAnimInitProps.getIconDrawable(), startingTaskRect);
+        if (swipePreview != null) {
+            // The live app can be far from its overview thumbnail when the finger is released.
+            // Initializing the floating view also updates startingTaskRect by reference.
+            firstFloatingTaskView.setInitialBoundsFromSwipe(swipePreview.getCurrentBounds(),
+                    swipePreview.getVisibleCornerRadius(), swipePreview.getSnapshotCrop());
+        }
         firstFloatingTaskView.setAlpha(1);
         firstFloatingTaskView.addStagingAnimation(anim, startingTaskRect, mTempRect,
-                splitAnimInitProps.getFadeWithThumbnail(), splitAnimInitProps.isStagedTask());
+                splitAnimInitProps.getFadeWithThumbnail(),
+                swipePreview == null && splitAnimInitProps.isStagedTask());
         mSplitSelectStateController.setFirstFloatingTaskView(firstFloatingTaskView);
 
         // Allow user to click staged app to launch into fullscreen
@@ -3353,12 +3384,24 @@ public abstract class RecentsView<
         anim.addListener(new AnimatorListenerAdapter() {
             @Override
             public void onAnimationStart(Animator animation) {
-                switchToScreenshot(
-                        () -> finishRecentsAnimation(true /* toHome */,
-                                false /* shouldPip */, null /* onFinishComplete */));
+                Runnable finish = () -> finishRecentsAnimation(true /* toHome */,
+                        false /* shouldPip */, null /* onFinishComplete */);
+                if (swipePreview != null) {
+                    // Replace the live app in the frame containing the staging view, which has
+                    // already inherited its bounds. Releasing recents earlier leaves a blank frame.
+                    swipePreview.handoffToSplit();
+                    if (mSplitSwipePreview == swipePreview) mSplitSwipePreview = null;
+                    if (!ViewUtils.postFrameDrawn(firstFloatingTaskView, finish)) finish.run();
+                } else {
+                    switchToScreenshot(finish);
+                }
             }
         });
         anim.addEndListener(success -> {
+            if (swipePreview != null) {
+                swipePreview.close();
+                if (mSplitSwipePreview == swipePreview) mSplitSwipePreview = null;
+            }
             if (success) {
                 InteractionJankMonitorWrapper.end(Cuj.CUJ_SPLIT_SCREEN_ENTER);
             } else {
@@ -3616,22 +3659,134 @@ public abstract class RecentsView<
         return mContentAlpha;
     }
 
+    private float getVisibleContentAlpha() {
+        return mContentAlpha * mSmallWindowPreviewAlpha;
+    }
+
+    /** Keep adjacent cards attached to the dragged app, then let them recede on selection. */
+    public void setSmallWindowPreviewTransform(RectF source, RectF bounds,
+            float followProgress, float retreat, float releaseProgress) {
+        if (source.isEmpty() || bounds.isEmpty()
+                || (followProgress <= 0f && mSmallWindowPreviewSource.isEmpty())) return;
+        mSmallWindowPreviewSource.set(source);
+        mSmallWindowPreviewBounds.set(bounds);
+        mSmallWindowRecentsRetreat = Utilities.boundToRange(retreat, 0f, 1f);
+        mSmallWindowReleaseProgress = Utilities.boundToRange(releaseProgress, 0f, 1f);
+        // Several spring axes can update during one frame. Apply their final combined pose
+        // once in dispatchDraw instead of updating every TaskView for every axis callback.
+        invalidate();
+    }
+
+    private void updateSmallWindowPreviewTransforms() {
+        if (mSmallWindowPreviewSource.isEmpty() || getParent() == null) return;
+        final View host = mContainer.getDragLayer();
+        if (!isAttachedToWindow() || getRootView() != host.getRootView()) return;
+        host.getLocationOnScreen(mSmallWindowPreviewHostLocation);
+        float retreat = mSmallWindowRecentsRetreat;
+        float displayWidth = mContainer.getDeviceProfile().getDeviceProperties().getWidthPx();
+        // As the held app enters either target, adjacent pages return toward fullscreen size
+        // at their own page positions. They leave through the side instead of disappearing.
+        float width = Utilities.mapRange(retreat, mSmallWindowPreviewBounds.width(), displayWidth);
+        float left = Utilities.mapRange(retreat, mSmallWindowPreviewBounds.left, 0f);
+        float top = Utilities.mapRange(retreat, mSmallWindowPreviewBounds.top, 0f);
+        float[] points = mSmallWindowPreviewPoints;
+        points[0] = mSmallWindowPreviewSource.left;
+        points[1] = mSmallWindowPreviewSource.top;
+        points[2] = mSmallWindowPreviewSource.right;
+        points[3] = mSmallWindowPreviewSource.top;
+        points[4] = left;
+        points[5] = top;
+        points[6] = left + width;
+        points[7] = top;
+        for (int i = 0; i < points.length; i += 2) {
+            points[i] -= mSmallWindowPreviewHostLocation[0];
+            points[i + 1] -= mSmallWindowPreviewHostLocation[1];
+        }
+        Utilities.mapCoordInSelfToDescendant(this, host, points);
+        float sourceLeft = points[0];
+        float sourceTop = points[1];
+        float sourceWidth = points[2] - points[0];
+        if (sourceWidth <= 0f) return;
+        TaskView runningTask = getRunningTaskView();
+        if (runningTask != null) {
+            // The simulator callback precedes Launcher scale/scroll updates. Anchor to the
+            // actual thumbnail in this draw, including its current stack transform.
+            runningTask.getThumbnailBounds(mSmallWindowPreviewTaskBounds);
+            if (!mSmallWindowPreviewTaskBounds.isEmpty()) {
+                float[] taskPoints = mSmallWindowPreviewTaskPoints;
+                taskPoints[0] = mSmallWindowPreviewTaskBounds.left;
+                taskPoints[1] = mSmallWindowPreviewTaskBounds.top;
+                taskPoints[2] = mSmallWindowPreviewTaskBounds.right;
+                taskPoints[3] = mSmallWindowPreviewTaskBounds.top;
+                Utilities.getDescendantCoordRelativeToAncestor(runningTask, this, taskPoints,
+                        false);
+                sourceLeft = taskPoints[0];
+                sourceTop = taskPoints[1];
+                sourceWidth = taskPoints[2] - taskPoints[0];
+            }
+        }
+        if (sourceWidth <= 0f) return;
+        // An overview release returns to the current layout, not the simulator's frozen frame.
+        // At progress 1 the transform is identity, so clearing it cannot reveal a size jump.
+        float targetLeft = points[4]
+                + (sourceLeft - points[0]) * mSmallWindowReleaseProgress;
+        float targetTop = points[5]
+                + (sourceTop - points[1]) * mSmallWindowReleaseProgress;
+        float targetWidth = points[6] - points[4]
+                + (sourceWidth - (points[2] - points[0])) * mSmallWindowReleaseProgress;
+        float scale = targetWidth / sourceWidth;
+        float translationX = targetLeft - sourceLeft * scale;
+        float translationY = targetTop - sourceTop * scale;
+        for (TaskView task : getTaskViews()) {
+            if (task.isRunningTask()) {
+                task.setSwipePreviewTransform(1f, 0f, 0f);
+            } else {
+                task.setSwipePreviewTransform(scale, translationX, translationY);
+            }
+        }
+    }
+
+    public void clearSmallWindowPreviewTransform() {
+        if (mSmallWindowPreviewSource.isEmpty()) return;
+        mSmallWindowPreviewSource.setEmpty();
+        mSmallWindowPreviewBounds.setEmpty();
+        mSmallWindowRecentsRetreat = 0f;
+        mSmallWindowReleaseProgress = 0f;
+        for (TaskView task : getTaskViews()) {
+            task.setSwipePreviewTransform(1f, 0f, 0f);
+        }
+    }
+
+    /** Independent mask: the attach animation remains the owner of overview visibility. */
+    public void setSmallWindowPreviewAlpha(boolean active, float alpha) {
+        if (!active) clearSmallWindowPreviewTransform();
+        alpha = active ? Utilities.boundToRange(alpha, 0f, 1f) : 1f;
+        if (mSmallWindowPreviewActive == active && mSmallWindowPreviewAlpha == alpha) return;
+        mSmallWindowPreviewActive = active;
+        mSmallWindowPreviewAlpha = alpha;
+        applyContentAlpha();
+    }
+
     public void setContentAlpha(float alpha) {
         if (alpha == mContentAlpha) {
             return;
         }
 
+        mContentAlpha = Utilities.boundToRange(alpha, 0, 1);
+        applyContentAlpha();
+    }
+
+    private void applyContentAlpha() {
         traceBegin(Trace.TRACE_TAG_APP, "RecentsView.setContentAlpha");
-        alpha = Utilities.boundToRange(alpha, 0, 1);
-        mContentAlpha = alpha;
+        float alpha = getVisibleContentAlpha();
 
         for (TaskView taskView : getTaskViews()) {
             taskView.setStableAlpha(alpha);
         }
-        mClearAllButton.setContentAlpha(mContentAlpha);
+        mClearAllButton.setContentAlpha(alpha);
 
         if (mAddDesktopButton != null) {
-            mAddDesktopButton.setContentAlpha(mContentAlpha);
+            mAddDesktopButton.setContentAlpha(alpha);
         }
         if (mEmptyRecentsMessageView != null) {
             mEmptyRecentsMessageView.setAlpha(alpha);
@@ -3640,9 +3795,11 @@ public abstract class RecentsView<
             mEmptyMessagePaint.setAlpha(alphaInt);
             mEmptyIcon.setAlpha(alphaInt);
         }
-        mActionsView.getContentAlpha().updateValue(mContentAlpha);
+        mActionsView.getContentAlpha().updateValue(alpha);
 
-        if (alpha > 0) {
+        // Keep the surface applier attached while the preview owns the live app. Individual
+        // task cards can be fully invisible without disabling its render callback.
+        if (alpha > 0 || mSmallWindowPreviewActive) {
             setVisibility(VISIBLE);
         } else if (!mFreezeViewVisibility) {
             setVisibility(INVISIBLE);
@@ -3658,7 +3815,8 @@ public abstract class RecentsView<
         if (mFreezeViewVisibility != freezeViewVisibility) {
             mFreezeViewVisibility = freezeViewVisibility;
             if (!mFreezeViewVisibility) {
-                setVisibility(mContentAlpha > 0 ? VISIBLE : INVISIBLE);
+                setVisibility(getVisibleContentAlpha() > 0 || mSmallWindowPreviewActive
+                        ? VISIBLE : INVISIBLE);
             }
         }
     }
@@ -4191,6 +4349,24 @@ public abstract class RecentsView<
         initiateSplitSelect(taskContainer, defaultSplitPosition, LAUNCHER_OVERVIEW_ACTIONS_SPLIT);
     }
 
+    /** Take ownership of this gesture's held app until the split staging view is drawn. */
+    public void initiateSplitSelectFromSwipe(TaskContainer taskContainer,
+            SmallWindowSwipePreview preview) {
+        clearSplitSwipePreview();
+        mSplitSwipePreview = preview;
+        setEnableDrawingLiveTile(false);
+        // The default-position overload is restricted to tablets; this phone gesture stages at top.
+        initiateSplitSelect(taskContainer,
+                com.android.launcher3.util.SplitConfigurationOptions.STAGE_POSITION_TOP_OR_LEFT,
+                LAUNCHER_OVERVIEW_ACTIONS_SPLIT);
+    }
+
+    private void clearSplitSwipePreview() {
+        if (mSplitSwipePreview == null) return;
+        mSplitSwipePreview.close();
+        mSplitSwipePreview = null;
+    }
+
     public void initiateSplitSelect(TaskContainer taskContainer,
             @StagePosition int stagePosition,
             StatsLogManager.EventEnum splitEvent) {
@@ -4466,6 +4642,7 @@ public abstract class RecentsView<
 
     @SuppressLint("WrongCall")
     private void resetFromSplitSelectionState() {
+        clearSplitSwipePreview();
         safeRemoveDragLayerView(mSplitSelectStateController.getFirstFloatingTaskView());
         safeRemoveDragLayerView(mSecondFloatingTaskView);
         safeRemoveDragLayerView(mSplitSelectStateController.getSplitInstructionsView());

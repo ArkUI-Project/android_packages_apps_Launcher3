@@ -1,5 +1,6 @@
 /*
  * Copyright (C) 2020 The Android Open Source Project
+ * Modified by the ArkUI Project in 2026 for stacked cards and interruptible landscape motion.
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -537,12 +538,23 @@ public class TaskViewSimulator implements TransformParams.BuilderProxy {
         );
     }
 
+    private TransformParams.BuilderProxy mGestureTransform;
+
+    /** Adds a task-specific gesture transform to the same transaction as overview. */
+    public void setGestureTransform(@Nullable TransformParams.BuilderProxy transform) {
+        mGestureTransform = transform;
+    }
+
     @Override
     public void onBuildTargetParams(
             SurfaceProperties builder, RemoteAnimationTarget app, TransformParams params) {
         builder.setMatrix(mMatrix)
                 .setWindowCrop(mTmpCropRect)
                 .setCornerRadius(getCurrentCornerRadius());
+
+        if (mGestureTransform != null) {
+            mGestureTransform.onBuildTargetParams(builder, app, params);
+        }
 
         if (mDrawsBelowRecents == null && mDrawAboveOtherApps == null) {
             // No reordering will be enforced.

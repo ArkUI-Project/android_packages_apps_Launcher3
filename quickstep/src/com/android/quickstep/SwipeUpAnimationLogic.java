@@ -179,6 +179,15 @@ public abstract class SwipeUpAnimationLogic implements
     }
 
     protected abstract class HomeAnimationFactory {
+        private RectF mStartWindow;
+        private float mStartWindowRadius;
+
+        /** Continue from the live gesture surface instead of jumping back to the task card. */
+        public void setStartWindow(RectF bounds, float radius) {
+            mStartWindow = bounds;
+            mStartWindowRadius = radius;
+        }
+
         // The progress at which a closing window starts fading out.
         private static final float ALPHA_START_PROGRESS = 0f;
         // The progress at which a closing window becomes fully transparent.
@@ -386,6 +395,9 @@ public abstract class SwipeUpAnimationLogic implements
 
         }
         homeToWindowPositionMap.invert(windowToHomePositionMap);
+        if (homeAnimationFactory.mStartWindow != null && targetTaskView == null) {
+            startRect.set(homeAnimationFactory.mStartWindow);
+        }
         windowToHomePositionMap.mapRect(startRect);
         RectF invariantStartRect = new RectF(startRect);
 
@@ -470,7 +482,10 @@ public abstract class SwipeUpAnimationLogic implements
 
             // End on a "round-enough" radius so that the shape reveal doesn't have to do too much
             // rounding at the end of the animation.
-            mStartRadius = taskViewSimulator.getCurrentCornerRadius();
+            mStartRadius = factory.mStartWindow == null
+                    ? taskViewSimulator.getCurrentCornerRadius()
+                    : factory.mStartWindowRadius * cropRectF.width()
+                            / Math.max(1f, invariantStartRect.width());
             mEndRadius = factory.getEndRadius(cropRectF);
 
             mRunningTaskViewStartRectF = invariantStartRect;

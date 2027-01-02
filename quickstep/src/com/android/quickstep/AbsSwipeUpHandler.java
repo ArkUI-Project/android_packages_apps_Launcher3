@@ -1,4 +1,5 @@
 /*
+ * Modified by the ArkUI Project in 2026 for swipe window, split and animation handoff transitions.
  * Copyright (C) 2018 The Android Open Source Project
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
@@ -160,6 +161,7 @@ import com.android.quickstep.util.StaggeredWorkspaceAnim;
 import com.android.quickstep.util.SurfaceTransaction;
 import com.android.quickstep.util.SurfaceTransactionApplier;
 import com.android.quickstep.util.SwipePipToHomeAnimator;
+import com.android.quickstep.util.SmallWindowSwipePreview;
 import com.android.quickstep.util.TaskViewSimulator;
 import com.android.quickstep.util.TransformParams;
 import com.android.quickstep.views.DesktopTaskView;
@@ -340,6 +342,18 @@ public abstract class AbsSwipeUpHandler<
     // Possible second animation running at the same time as mRunningWindowAnim
     private ThreadedAnimator mParallelRunningAnim;
     private boolean mIsMotionPaused;
+    private SmallWindowSwipePreview mSmallWindowSwipe;
+    private float mSmallWindowLastDistance;
+    private final PointF mSmallWindowPointer = new PointF(Float.NaN, Float.NaN);
+    private boolean mSmallWindowDisabledForGesture;
+    private boolean mSmallWindowHaptics;
+    private boolean mSmallWindowWasDrawingLiveTile;
+    private boolean mSmallWindowCommitted;
+    private int mSmallWindowReadyTarget;
+    private int mSplitTaskFromSwipe = -1;
+    private boolean mSmallWindowSettling;
+    @Nullable private RectF mHomeSwipeStartRect;
+    private float mHomeSwipeStartRadius;
     private boolean mHasMotionEverBeenPaused;
 
     private boolean mContinuingLastGesture;
@@ -798,6 +812,7 @@ public abstract class AbsSwipeUpHandler<
             @Override
             public void onMotionPauseDetected() {
                 mHasMotionEverBeenPaused = true;
+                armSmallWindowSwipe();
                 maybeUpdateRecentsAttachedState(true/* animate */, true/* moveRunningTask */);
                 Optional.ofNullable(mContainerInterface.getTaskbarInteractor())
                         .ifPresent(TaskbarInteractor::startTranslationSpring);
@@ -811,6 +826,7 @@ public abstract class AbsSwipeUpHandler<
                     mMagneticEffectDisplacement.setSpec(
                             isPaused ? IDENTITY_MOTION_SPEC : mMagneticEffectSpec);
                 }
+                updateSmallWindowContentAlpha();
             }
         };
     }
@@ -853,24 +869,7 @@ public abstract class AbsSwipeUpHandler<
             return;
         }
 
-        // looking at single target is fine here since either app of a split pair would
-        // have their "isInRecents" field set? (that's what this is used for below)
-        RemoteAnimationTarget runningTaskTarget = mRecentsAnimationTargets != null
-                ? mRecentsAnimationTargets
-                .findTask(mGestureState.getTopRunningTaskId())
-                : null;
-        final boolean recentsAttachedToAppWindow;
-        if (mGestureState.getEndTarget() != null) {
-            recentsAttachedToAppWindow = mGestureState.getEndTarget().recentsAttachedToAppWindow;
-        } else if (mContinuingLastGesture
-                && mRecentsView.getRunningTaskIndex() != mRecentsView.getNextPage()) {
-            recentsAttachedToAppWindow = true;
-        } else if (runningTaskTarget != null && isNotInRecents(runningTaskTarget)) {
-            // The window is going away so make sure recents is always visible in this case.
-            recentsAttachedToAppWindow = true;
-        } else {
-            recentsAttachedToAppWindow = mHasMotionEverBeenPaused || mIsLikelyToStartNewTask;
-        }
+        final boolean recentsAttachedToAppWindow = shouldAttachRecentsToAppWindow();
 
         if (!isGestureMode) {
             mAnimationFactory.setRecentsAttachedToAppWindow(
@@ -905,6 +904,27 @@ public abstract class AbsSwipeUpHandler<
         } else {
             applyScrollAndTransform();
         }
+    }
+
+    private boolean shouldAttachRecentsToAppWindow() {
+        GestureEndTarget endTarget = mGestureState.getEndTarget();
+        if (endTarget != null && endTarget != LAST_TASK) {
+            return endTarget.recentsAttachedToAppWindow;
+        }
+        // Resuming the current app should retain the gesture's visibility decision, not
+        // introduce sibling cards at finger-up after an otherwise hidden vertical swipe.
+        if (mContinuingLastGesture && mRecentsView != null
+                && mRecentsView.getRunningTaskIndex() != mRecentsView.getNextPage()) {
+            return true;
+        }
+        // Either app in a split pair is sufficient to check whether its window is leaving.
+        RemoteAnimationTarget runningTaskTarget = mRecentsAnimationTargets == null ? null
+                : mRecentsAnimationTargets.findTask(mGestureState.getTopRunningTaskId());
+        if (runningTaskTarget != null && isNotInRecents(runningTaskTarget)) {
+            return true;
+        }
+        // Arming a small-window drag must not expose sibling cards before overview intent.
+        return mHasMotionEverBeenPaused || mIsLikelyToStartNewTask;
     }
 
     /**
@@ -1028,6 +1048,128 @@ public abstract class AbsSwipeUpHandler<
         applyScrollAndTransform();
 
         updateLauncherTransitionProgress();
+        updateSmallWindowContentAlpha();
+    }
+
+    private void armSmallWindowSwipe() {
+        if (mSmallWindowSwipe != null || mSmallWindowDisabledForGesture
+                || mGestureState.getEndTarget() != null
+                || mContainer == null || mRecentsView == null
+                || mRecentsAnimationTargets == null || mRemoteTargetHandles.length != 1
+                || mIsSwipeForSplit || mIsLikelyToStartNewTask
+                || mGestureState.isTrackpadGesture()
+                || !mContainer.getDeviceProfile().getDeviceProperties().isPhone()
+                || mContext.getResources().getConfiguration().orientation
+                        != android.content.res.Configuration.ORIENTATION_PORTRAIT
+                || !mDeviceState.isFullyGesturalNavMode()
+                || mDeviceState.isScreenPinningActive() || mDeviceState.isOverviewDisabled()
+                || mDeviceState.isKeyguardShowingOccluded()
+                || mGestureState.getDisplayId() != android.view.Display.DEFAULT_DISPLAY) {
+            return;
+        }
+        final RemoteAnimationTarget target = mRecentsAnimationTargets.findTask(
+                mGestureState.getTopRunningTaskId());
+        if (target == null || target.taskInfo == null || target.taskInfo.topActivity == null
+                || target.taskInfo.userId != android.os.UserHandle.myUserId()
+                || target.taskInfo.getActivityType()
+                        != android.app.WindowConfiguration.ACTIVITY_TYPE_STANDARD
+                || target.taskInfo.getWindowingMode()
+                        != android.app.WindowConfiguration.WINDOWING_MODE_FULLSCREEN) return;
+        final TaskViewSimulator simulator = mRemoteTargetHandles[0].getTaskViewSimulator();
+        if (simulator.getCurrentCropRect().isEmpty()) return;
+        // Cache policy once when the target is ready, never read Settings on every MOVE.
+        mSmallWindowDisabledForGesture =
+                !com.android.internal.arkui.SmallWindowSettings.isSwipeUpEnabled(mContext)
+                || !com.android.internal.arkui.SmallWindowSettings.isPackageAllowed(mContext,
+                        target.taskInfo.topActivity.getPackageName());
+        if (mSmallWindowDisabledForGesture) return;
+        mSmallWindowHaptics = com.android.internal.arkui.SmallWindowSettings.getBoolean(mContext,
+                android.provider.Settings.System.ARKUI_SMALL_WINDOW_HAPTICS,
+                true, mContext.getUserId());
+        mSmallWindowWasDrawingLiveTile = mRecentsView.getEnableDrawingLiveTile();
+        mRecentsView.setEnableDrawingLiveTile(false);
+        final boolean canSplit = com.android.quickstep.views.LauncherRecentsView.class
+                .isInstance(mRecentsView)
+                && target.taskInfo.supportsMultiWindow
+                && android.app.ActivityTaskManager.supportsSplitScreenMultiWindow(mContext)
+                && (mDeviceState.getSysuiStateFlags() & com.android.systemui.shared.system
+                        .QuickStepContract.SYSUI_STATE_DISABLE_GESTURE_SPLIT_INVOCATION) == 0;
+        mSmallWindowSwipe = new SmallWindowSwipePreview(mContext,
+                mRemoteTargetHandles[0], target, mContainer.getDragLayer(), canSplit,
+                this::updateSmallWindowContentAlpha);
+        // The preview owns the live app transform; the pause/quick-switch callbacks own
+        // whether adjacent cards are attached. Arming it must not reveal those cards.
+        updateSmallWindowContentAlpha();
+    }
+
+    private void updateSmallWindowContentAlpha() {
+        if (mRecentsView == null || mSmallWindowSwipe == null) return;
+        mSmallWindowSwipe.updateRecentsView(mRecentsView, shouldAttachRecentsToAppWindow());
+    }
+
+    private void clearSmallWindowSwipe() {
+        clearSmallWindowSwipe(false);
+    }
+
+    private void clearSmallWindowSwipe(boolean fadeTargets) {
+        if (mSmallWindowSwipe != null) {
+            if (fadeTargets) mSmallWindowSwipe.finishToHome();
+            else mSmallWindowSwipe.close();
+            if (mRecentsView != null) {
+                // Keep siblings hidden through the return animation. Gesture cleanup removes
+                // the mask after the underlying overview state has reached Home.
+                mRecentsView.setSmallWindowPreviewAlpha(fadeTargets, fadeTargets ? 0f : 1f);
+                mRecentsView.clearSmallWindowPreviewTransform();
+                if (mGestureState.getEndTarget() == null) {
+                    mRecentsView.setEnableDrawingLiveTile(mSmallWindowWasDrawingLiveTile);
+                }
+            }
+        }
+        mSmallWindowSwipe = null;
+        mSmallWindowCommitted = false;
+        mSmallWindowSettling = false;
+        mSmallWindowReadyTarget = 0;
+    }
+
+    public void updateGesturePosition(float x, float y) {
+        mSmallWindowPointer.set(x, y);
+    }
+
+    @Override
+    public void updateDisplacement(float displacement) {
+        mSmallWindowLastDistance = Math.max(0f, -displacement);
+        if (mSmallWindowSwipe == null && mGestureState.getEndTarget() == null
+                && mSmallWindowLastDistance
+                        >= mContext.getResources().getDisplayMetrics().heightPixels * .12f) {
+            armSmallWindowSwipe();
+        }
+        if (mSmallWindowSwipe != null && mGestureState.getEndTarget() == null) {
+            final android.util.DisplayMetrics metrics = mContext.getResources().getDisplayMetrics();
+            mSmallWindowSwipe.updateGesture(Float.isNaN(mSmallWindowPointer.x)
+                            ? metrics.widthPixels / 2f : mSmallWindowPointer.x,
+                    Float.isNaN(mSmallWindowPointer.y)
+                            ? metrics.heightPixels - mSmallWindowLastDistance : mSmallWindowPointer.y,
+                    mSmallWindowLastDistance);
+            final int ready = mSmallWindowSwipe.progress >= .65f
+                    ? mSmallWindowSwipe.getTarget() : 0;
+            if (ready != 0 && ready != mSmallWindowReadyTarget && mSmallWindowHaptics) {
+                mContainer.getDragLayer().performHapticFeedback(
+                        android.view.HapticFeedbackConstants.GESTURE_THRESHOLD_ACTIVATE);
+            }
+            if (ready != 0 && ready != mSmallWindowReadyTarget && mRecentsView != null) {
+                mRecentsView.announceForAccessibility(mContext.getString(ready
+                        == SmallWindowSwipePreview.TARGET_SPLIT
+                        ? R.string.arkui_swipe_release_split : R.string.arkui_swipe_release_window));
+            }
+            mSmallWindowReadyTarget = ready;
+        }
+        final float previousShift = mCurrentShift.value;
+        super.updateDisplacement(displacement);
+        // Horizontal motion can change the selected target without changing the vertical shift.
+        if (mSmallWindowSwipe != null && previousShift == mCurrentShift.value) {
+            applyScrollAndTransform();
+        }
+        updateSmallWindowContentAlpha();
     }
 
     private void updateLauncherTransitionProgress() {
@@ -1134,6 +1276,7 @@ public abstract class AbsSwipeUpHandler<
 
     @Override
     public void onRecentsAnimationCanceled(HashMap<Integer, ThumbnailData> thumbnailDatas) {
+        clearSmallWindowSwipe();
         ActiveGestureProtoLogProxy.logAbsSwipeUpHandlerOnRecentsAnimationCanceled();
         cleanUpOnFailedRecentsAnimation("AbsSwipeUpHandler.onRecentsAnimationCanceled");
     }
@@ -1405,6 +1548,9 @@ public abstract class AbsSwipeUpHandler<
             return endTarget;
         }
 
+        if (mSmallWindowCommitted && !isCancel) return HOME;
+        if (mSplitTaskFromSwipe != -1 && !isCancel) return RECENTS;
+
         GestureEndTarget endTarget;
         ActiveGestureLog.CompoundString potentialReason =
                 ActiveGestureLog.CompoundString.newEmptyString();
@@ -1597,10 +1743,53 @@ public abstract class AbsSwipeUpHandler<
             PointF velocityPxPerMs,
             boolean isCancel,
             boolean horizontalTouchSlopPassed) {
-        long duration = MAX_SWIPE_DURATION;
-        float currentShift = getCurrentShiftValue();
+        final boolean selected = !isCancel
+                && mSmallWindowSwipe != null && mSmallWindowSwipe.progress >= .65f
+                && com.android.internal.arkui.SmallWindowSettings.isSwipeUpEnabled(mContext)
+                && !mDeviceState.isScreenPinningActive()
+                && !mDeviceState.isKeyguardShowingOccluded();
+        mSmallWindowCommitted = selected && mSmallWindowSwipe.getTarget()
+                == SmallWindowSwipePreview.TARGET_SMALL_WINDOW;
+        if (selected && mSmallWindowSwipe.getTarget()
+                == SmallWindowSwipePreview.TARGET_SPLIT
+                && (mDeviceState.getSysuiStateFlags() & com.android.systemui.shared.system
+                        .QuickStepContract.SYSUI_STATE_DISABLE_GESTURE_SPLIT_INVOCATION) == 0) {
+            mSplitTaskFromSwipe = mGestureState.getTopRunningTaskId();
+            // Hold the exact release frame until the split staging view can take it over.
+            // Returning to the overview transform here causes a visible detour and a size jump.
+            mSmallWindowSettling = true;
+            mSmallWindowSwipe.beginRelease(false, true);
+        }
         final GestureEndTarget endTarget = calculateEndTarget(
                 velocityPxPerMs, endVelocityPxPerMs, isFling, isCancel, horizontalTouchSlopPassed);
+        if (endTarget != HOME && !mSmallWindowCommitted && mSplitTaskFromSwipe == -1
+                && mSmallWindowSwipe != null
+                && mSmallWindowSwipe.hasActiveTransform()) {
+            // Settle from the held frame on the normal gesture timeline. A separate rollback
+            // to the old overview pose introduces a stop before the actual page animation.
+            mSmallWindowSwipe.beginGestureRelease(endTarget.recentsAttachedToAppWindow);
+        }
+        finishNormalGestureEnd(endTarget, isFling, velocityPxPerMs);
+    }
+
+    private void finishNormalGestureEnd(GestureEndTarget endTarget, boolean isFling,
+            PointF velocityPxPerMs) {
+        if (!mSmallWindowCommitted && mSplitTaskFromSwipe == -1) {
+            if (endTarget == HOME && mSmallWindowSwipe != null) {
+                // Return directly from the displayed finger-following frame. A preliminary
+                // rollback to overview added 180 ms and discarded the release velocity.
+                RectF bounds = mSmallWindowSwipe.getCurrentBounds();
+                if (!bounds.isEmpty()) {
+                    mHomeSwipeStartRect = bounds;
+                    mHomeSwipeStartRadius = mSmallWindowSwipe.getVisibleCornerRadius();
+                }
+            }
+            if (mSmallWindowSwipe == null || !mSmallWindowSwipe.isGestureRelease()) {
+                clearSmallWindowSwipe(endTarget == HOME);
+            }
+        }
+        long duration = MAX_SWIPE_DURATION;
+        float currentShift = getCurrentShiftValue();
         // Set the state, but don't notify until the animation completes
         mGestureState.setEndTarget(endTarget, false /* isAtomic */);
         mAnimationFactory.setEndTarget(endTarget);
@@ -1798,10 +1987,20 @@ public abstract class AbsSwipeUpHandler<
             RemoteAnimationTarget runningTaskTarget,
             @Nullable TaskView targetTaskView);
 
+    protected HomeAnimationFactory createSmallWindowHomeAnimationFactory(long duration) {
+        // The task stays visible in a corner; do not ask the home app for an icon target.
+        return createHomeAnimationFactory(java.util.Collections.emptyList(), duration,
+                false, false, null, null);
+    }
+
     private final TaskStackChangeListener mActivityRestartListener = new TaskStackChangeListener() {
         @Override
         public void onActivityRestartAttempt(ActivityManager.RunningTaskInfo task,
                 boolean homeTaskVisible, boolean clearedTask, boolean wasVisible) {
+            if (mSmallWindowCommitted || mRecentsAnimationController == null
+                    || mStateCallback.hasStates(STATE_GESTURE_CANCELLED)
+                    || mStateCallback.hasStates(STATE_HANDLER_INVALIDATED)
+                    || task.displayId != mGestureState.getDisplayId()) return;
             boolean taskRunningAndNotHome = Arrays.stream(mGestureState
                             .getRunningTaskIds(true /*getMultipleTasks*/))
                     .anyMatch(taskId -> task.taskId == taskId
@@ -1821,6 +2020,10 @@ public abstract class AbsSwipeUpHandler<
     @UiThread
     private void animateToProgressInternal(float start, float end, long duration,
             Interpolator interpolator, GestureEndTarget target, PointF velocityPxPerMs) {
+        if (mSmallWindowSwipe != null && mSmallWindowSwipe.isGestureRelease()) {
+            // The shift may already be at its endpoint while the held window is still small.
+            duration = Math.max(duration, RECENTS_ATTACH_DURATION);
+        }
         maybeUpdateRecentsAttachedState();
 
         // If we are transitioning to launcher, then listen for the activity to be restarted while
@@ -1871,6 +2074,22 @@ public abstract class AbsSwipeUpHandler<
         }
 
 
+        if (mSmallWindowCommitted && mSmallWindowSwipe != null) {
+            animateSmallWindowToCorner();
+            return;
+        }
+        if (mSplitTaskFromSwipe != -1 && mSmallWindowSwipe != null && target == RECENTS) {
+            // Prepare the chooser underneath the held live app. Split's own animation starts
+            // at the gesture bounds, rather than playing a second app-to-overview animation.
+            mCurrentShift.updateValue(1f);
+            if (mRecentsView != null) {
+                mRecentsView.abortScrollerAnimation();
+                mRecentsView.setCurrentPage(mRecentsView.getRunningTaskIndex());
+            }
+            mGestureState.setState(STATE_RECENTS_SCROLLING_FINISHED
+                    | STATE_END_TARGET_ANIMATION_FINISHED);
+            return;
+        }
         if (mGestureState.getEndTarget() == HOME) {
             getOrientationHandler().adjustFloatingIconStartVelocity(velocityPxPerMs);
             // Take first task ID, if there are multiple we don't have any special home
@@ -1960,6 +2179,10 @@ public abstract class AbsSwipeUpHandler<
                     mSwipePipToHomeReleaseCheck.setCanRelease(true);
                     mSwipePipToHomeReleaseCheck = null;
                 }
+                if (mHomeSwipeStartRect != null && homeAnimFactory.getTargetTaskView() == null) {
+                    homeAnimFactory.setStartWindow(mHomeSwipeStartRect, mHomeSwipeStartRadius);
+                }
+                mHomeSwipeStartRect = null;
                 windowAnim = createWindowAnimationToHome(start, homeAnimFactory);
 
                 if (mHandOffAnimationToHome) {
@@ -2012,7 +2235,6 @@ public abstract class AbsSwipeUpHandler<
                 ValueAnimator directAnim = mCurrentShift.animateToValue(start, 0f);
                 directAnim.setDuration(duration);
                 directAnim.setInterpolator(interpolator);
-                directAnim.addListener(successListener);
                 animatorSet.play(directAnim);
             } else {
                 // Animate from start to REJECT_HOME_ANIM_MINIMUM_SHIFT
@@ -2035,10 +2257,11 @@ public abstract class AbsSwipeUpHandler<
                         REJECT_HOME_ANIM_MINIMUM_SHIFT, 0f);
                 goingUpAnim.setDuration(goingUpDuration);
                 goingDownAnim.setDuration(goingDownDuration);
-                goingDownAnim.addListener(successListener);
                 animatorSet.play(goingUpAnim);
                 animatorSet.play(goingDownAnim).after(goingUpAnim);
             }
+            addSmallWindowReleaseAnimation(animatorSet, duration, interpolator);
+            animatorSet.addListener(successListener);
             animatorSet.setInterpolator(interpolator);
             animatorSet.start();
             mRunningWindowAnim = new RunningWindowAnim[]{RunningWindowAnim.wrap(animatorSet)};
@@ -2048,7 +2271,8 @@ public abstract class AbsSwipeUpHandler<
             windowAnim.addUpdateListener(valueAnimator -> {
                 computeRecentsScrollIfInvisible();
             });
-            windowAnim.addListener(new AnimationSuccessListener() {
+            addSmallWindowReleaseAnimation(animatorSet, duration, interpolator);
+            animatorSet.addListener(new AnimationSuccessListener() {
                 @Override
                 public void onAnimationSuccess(Animator animator) {
                     if (mRecentsAnimationController == null) {
@@ -2093,6 +2317,36 @@ public abstract class AbsSwipeUpHandler<
         }
     }
 
+    private void addSmallWindowReleaseAnimation(AnimatorSet animation, long duration,
+            Interpolator interpolator) {
+        final SmallWindowSwipePreview preview = mSmallWindowSwipe;
+        if (preview == null || !preview.isGestureRelease()) return;
+        ValueAnimator settle = ValueAnimator.ofFloat(0f, 1f);
+        settle.setDuration(duration);
+        settle.setInterpolator(interpolator);
+        settle.addUpdateListener(animator -> {
+            if (mSmallWindowSwipe != preview || mStateCallback.hasStates(STATE_GESTURE_CANCELLED)
+                    || mStateCallback.hasStates(STATE_HANDLER_INVALIDATED)) return;
+            preview.progress = Utilities.boundToRange((float) animator.getAnimatedValue(), 0f, 1f);
+            applyScrollAndTransform();
+            updateSmallWindowContentAlpha();
+        });
+        animation.play(settle);
+        animation.addListener(new AnimationSuccessListener() {
+            @Override
+            public void onAnimationSuccess(Animator animator) {
+                if (mSmallWindowSwipe != preview || mStateCallback.hasStates(STATE_GESTURE_CANCELLED)
+                        || mStateCallback.hasStates(STATE_HANDLER_INVALIDATED)) return;
+                // Resolve against the final page layout before removing the preview hook.
+                preview.progress = 1f;
+                applyScrollAndTransform();
+                updateSmallWindowContentAlpha();
+                clearSmallWindowSwipe();
+                applyScrollAndTransform();
+            }
+        });
+    }
+
     private void handOffAnimation(PointF velocityPxPerMs) {
         // This function is not guaranteed to be called inside a frame. We try to access the frame
         // time immediately, but if we're not inside a frame we must post a callback to be run at
@@ -2104,6 +2358,45 @@ public abstract class AbsSwipeUpHandler<
                     frameTimeNanos -> handOffAnimationInternal(
                             frameTimeNanos / TimeUtils.NANOS_PER_MS, velocityPxPerMs));
         }
+    }
+
+    private void animateSmallWindowToCorner() {
+        mSmallWindowSettling = true;
+        mSmallWindowSwipe.beginRelease(true, false);
+        final HomeAnimationFactory home = createSmallWindowHomeAnimationFactory(220);
+        final AnimatorPlaybackController launcher = home.createActivityAnimationToHome();
+        launcher.dispatchOnStart();
+        home.playAtomicAnimation(0f);
+        mLauncherTransitionController = null;
+        final ValueAnimator animator = ValueAnimator.ofFloat(0f, 1f);
+        animator.setDuration(220);
+        animator.setInterpolator(DECELERATE);
+        animator.addUpdateListener(value -> {
+            if (mSmallWindowSwipe == null) return;
+            mSmallWindowSwipe.progress = (float) value.getAnimatedValue();
+            mSmallWindowSwipe.apply();
+            launcher.setPlayFraction(value.getAnimatedFraction());
+            updateSmallWindowContentAlpha();
+        });
+        animator.addListener(new AnimationSuccessListener() {
+            @Override
+            public void onAnimationCancel(Animator animation) {
+                super.onAnimationCancel(animation);
+                launcher.dispatchOnCancel();
+                home.onCancel();
+            }
+
+            @Override
+            public void onAnimationSuccess(Animator animation) {
+                if (mRecentsAnimationController != null && mSmallWindowCommitted) {
+                    launcher.dispatchOnEnd();
+                    mGestureState.setState(STATE_RECENTS_SCROLLING_FINISHED
+                            | STATE_END_TARGET_ANIMATION_FINISHED);
+                }
+            }
+        });
+        mRunningWindowAnim = new RunningWindowAnim[]{RunningWindowAnim.wrap(animator)};
+        animator.start();
     }
 
     private void handOffAnimationInternal(long timestamp, PointF velocityPxPerMs) {
@@ -2441,6 +2734,13 @@ public abstract class AbsSwipeUpHandler<
         ActiveGestureProtoLogProxy.logAbsSwipeUpHandlerCancelCurrentAnimation();
         mAnimationCanceled = true;
         mCurrentShift.cancelAnimation();
+        if (mSmallWindowSwipe != null) {
+            if (mSmallWindowSettling && mRunningWindowAnim != null) {
+                for (RunningWindowAnim anim : mRunningWindowAnim) anim.cancel();
+            }
+            clearSmallWindowSwipe();
+        }
+        mSplitTaskFromSwipe = -1;
 
         // Cleanup when switching handlers
         mInputConsumerProxy.unregisterOnTouchDownCallback();
@@ -2451,6 +2751,8 @@ public abstract class AbsSwipeUpHandler<
     }
 
     private void invalidateHandler() {
+        clearSmallWindowSwipe();
+        mSplitTaskFromSwipe = -1;
         if (!mContainerInterface.isInLiveTileMode() || mGestureState.getEndTarget() != RECENTS) {
             mInputConsumerProxy.destroy();
             mTaskAnimationManager.setLiveTileCleanUpHandler(null);
@@ -2540,6 +2842,11 @@ public abstract class AbsSwipeUpHandler<
     }
 
     protected void switchToScreenshot() {
+        if (mSmallWindowCommitted) {
+            // Shell keeps the live task until it has synchronized the resize.
+            setScreenshotCapturedState();
+            return;
+        }
         if (!hasTargets()) {
             // If there are no targets, then we don't need to capture anything
             mStateCallback.setStateOnUiThread(STATE_SCREENSHOT_CAPTURED);
@@ -2607,6 +2914,28 @@ public abstract class AbsSwipeUpHandler<
     }
 
     private void finishCurrentTransitionToHome() {
+        if (mSmallWindowCommitted && mSmallWindowSwipe != null
+                && mRecentsAnimationController != null && mContainer != null) {
+            final int taskId = mGestureState.getTopRunningTaskId();
+            // Launching our own task is intentional. The restart listener otherwise
+            // immediately relaunches it with null options, undoing the small-window mode.
+            TaskStackChangeListeners.getInstance().unregisterTaskStackListener(
+                    mActivityRestartListener);
+            // Shell changes the task's mode inside the recents finish transaction. Keep the
+            // live leash until the resized app is ready; finishing to Home first hides it.
+            mRecentsAnimationController.finishToSmallWindow(taskId, launched -> {
+                if (!launched) android.widget.Toast.makeText(mContext,
+                        R.string.arkui_small_window_launch_failed,
+                        android.widget.Toast.LENGTH_SHORT).show();
+                clearSmallWindowSwipe();
+                mStateCallback.setStateOnUiThread(STATE_CURRENT_TASK_FINISHED);
+            });
+            if (mSwipePipToHomeReleaseCheck != null) {
+                mSwipePipToHomeReleaseCheck.setCanRelease(true);
+                mSwipePipToHomeReleaseCheck = null;
+            }
+            return;
+        }
         if (!hasTargets() || mRecentsAnimationController == null) {
             // If there are no targets or the animation not started, then there is nothing to finish
             mStateCallback.setStateOnUiThread(STATE_CURRENT_TASK_FINISHED);
@@ -2685,6 +3014,24 @@ public abstract class AbsSwipeUpHandler<
             SystemUiProxy.INSTANCE.get(mContext).onOverviewShown(false, TAG);
         }
         doLogGesture(RECENTS, mRecentsView.getCurrentPageTaskView());
+        final int splitTaskId = mSplitTaskFromSwipe;
+        final RecentsView recents = mRecentsView;
+        final TaskView taskView = splitTaskId == -1 ? null
+                : recents.getTaskViewByTaskId(splitTaskId);
+        final TaskContainer task = taskView == null ? null
+                : taskView.getTaskContainerById(splitTaskId);
+        if (task != null && task.getTask().isDockable && recents.isAttachedToWindow()
+                && !recents.isSplitSelectionActive() && mSmallWindowSwipe != null) {
+            final SmallWindowSwipePreview preview = mSmallWindowSwipe;
+            final ThumbnailData snapshot = mTaskSnapshotCache.get(splitTaskId);
+            preview.setSnapshot(snapshot == null ? null : snapshot.getThumbnail());
+            mSmallWindowSwipe = null; // RecentsView now owns the preview until its first split frame.
+            reset();
+            recents.setEnableDrawingLiveTile(false);
+            preview.apply();
+            recents.initiateSplitSelectFromSwipe(task, preview);
+            return;
+        }
         reset();
     }
 
@@ -3096,6 +3443,11 @@ public abstract class AbsSwipeUpHandler<
      * Applies the transform on the recents animation
      */
     protected void applyScrollAndTransform() {
+        if (mSmallWindowSwipe != null && mSmallWindowSettling) {
+            // Release owns the frozen frame until Shell or split staging can take over.
+            mSmallWindowSwipe.apply();
+            return;
+        }
         // No need to apply any transform if there is ongoing swipe-to-home animator
         //    swipe-to-pip handles the leash solely
         //    swipe-to-icon animation is handled by RectFSpringAnim anim

@@ -89,6 +89,7 @@ internal constructor(
         uiExecutor.execute {
             withState {
                 sysUIProxy.setInitializationParams(bundle)
+                handler.wheelGate.clearRegions()
                 handler.initInputMonitor("TISBinder#onInitialize()")
                 preloadOverviewForTIS(context, fromInit = true)
             }
@@ -223,6 +224,12 @@ internal constructor(
     }
 
     @BinderThread
+    override fun onArkWheelCornerRegionChanged(displayId: Int, rotation: Int, region: Region) {
+        val copy = Region(region)
+        uiExecutor.execute { withState { handler.wheelGate.setRegion(displayId, rotation, copy) } }
+    }
+
+    @BinderThread
     override fun onActiveNavBarRegionChanges(region: Region) =
         uiExecutor.execute {
             withState {
@@ -247,6 +254,7 @@ internal constructor(
 
     @BinderThread
     override fun onDisplayRemoved(displayId: Int) = withState {
+        uiExecutor.execute { handler.wheelGate.removeDisplay(displayId) }
         systemDecorationChangeObserver.notifyOnDisplayRemoved(displayId)
     }
 

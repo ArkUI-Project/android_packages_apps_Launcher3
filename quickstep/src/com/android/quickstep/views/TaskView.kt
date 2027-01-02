@@ -432,6 +432,23 @@ constructor(
             applyTranslationY()
         }
 
+    private var swipePreviewScale = 1f
+    private var swipePreviewTranslationX = 0f
+    private var swipePreviewTranslationY = 0f
+
+    /** An affine transform in RecentsView's content coordinates, after the normal card pose. */
+    fun setSwipePreviewTransform(scale: Float, translationX: Float, translationY: Float) {
+        if (swipePreviewScale == scale && swipePreviewTranslationX == translationX &&
+            swipePreviewTranslationY == translationY) return
+        swipePreviewScale = scale
+        swipePreviewTranslationX = translationX
+        swipePreviewTranslationY = translationY
+        applyScale()
+        applyTranslationX()
+        applyTranslationY()
+    }
+
+
     // The following translation variables should only be used in the same orientation as Launcher.
     private var boxTranslationY = 0f
         set(value) {
@@ -715,6 +732,11 @@ constructor(
     override fun onLayout(changed: Boolean, left: Int, top: Int, right: Int, bottom: Int) {
         super.onLayout(changed, left, top, right, bottom)
         updatePivots()
+        if (swipePreviewScale != 1f || swipePreviewTranslationX != 0f ||
+            swipePreviewTranslationY != 0f) {
+            applyTranslationX()
+            applyTranslationY()
+        }
         systemGestureExclusionRectList[0].apply {
             this.right = width
             this.bottom = height
@@ -1776,6 +1798,7 @@ constructor(
         val scale =
             persistentScale *
                 dismissScale *
+                swipePreviewScale *
                 animateToIconScale *
                 Utilities.mapRange(modalness, 1f, modalScale)
         scaleX = scale
@@ -1784,7 +1807,7 @@ constructor(
     }
 
     private fun applyTranslationX() {
-        translationX =
+        val baseTranslation =
             dismissTranslationX +
                 taskOffsetTranslationX +
                 taskResistanceTranslationX +
@@ -1792,16 +1815,20 @@ constructor(
                 gridEndTranslationX +
                 persistentTranslationX +
                 animateToIconTranslationX
+        translationX = baseTranslation * swipePreviewScale +
+            (swipePreviewScale - 1f) * (left + pivotX) + swipePreviewTranslationX
     }
 
     private fun applyTranslationY() {
-        translationY =
+        val baseTranslation =
             dismissTranslationY +
                 taskOffsetTranslationY +
                 taskResistanceTranslationY +
                 splitSelectTranslationY +
                 persistentTranslationY +
                 animateToIconTranslationY
+        translationY = baseTranslation * swipePreviewScale +
+            (swipePreviewScale - 1f) * (top + pivotY) + swipePreviewTranslationY
     }
 
     private fun onGridProgressChanged() {
@@ -1847,6 +1874,7 @@ constructor(
     }
 
     fun resetPersistentViewTransforms() {
+        setSwipePreviewTransform(1f, 0f, 0f)
         nonGridTranslationX = 0f
         gridTranslationX = 0f
         gridTranslationY = 0f

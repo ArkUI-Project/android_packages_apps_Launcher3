@@ -1,4 +1,5 @@
 /*
+ * Modified by the ArkUI Project in 2026 for landscape returns and interrupted launch handoffs.
  * Copyright (C) 2020 The Android Open Source Project
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
@@ -147,6 +148,15 @@ public class LauncherSwipeHandlerV2 extends AbsSwipeUpHandler<
                     isTargetTranslucent, runningTaskTarget);
         }
         return createIconHomeAnimationFactory(workspaceView, targetTaskView);
+    }
+
+    @Override
+    protected HomeAnimationFactory createSmallWindowHomeAnimationFactory(long duration) {
+        if (mContainer == null) {
+            return super.createSmallWindowHomeAnimationFactory(duration);
+        }
+        mContainer.getRootView().setForceHideBackArrow(true);
+        return new LauncherHomeAnimationFactory();
     }
 
     private HomeAnimationFactory createIconHomeAnimationFactory(

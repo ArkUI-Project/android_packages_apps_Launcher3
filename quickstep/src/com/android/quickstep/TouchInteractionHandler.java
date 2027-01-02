@@ -48,6 +48,8 @@ import android.os.Looper;
 import android.os.SystemClock;
 import android.util.Log;
 import android.view.Choreographer;
+import android.hardware.display.DisplayManager;
+import android.view.Display;
 import android.view.InputDevice;
 import android.view.InputEvent;
 import android.view.MotionEvent;
@@ -99,6 +101,7 @@ import com.android.quickstep.util.ContextualSearchStateManager;
 import com.android.quickstep.views.RecentsViewContainer;
 import com.android.quickstep.window.RecentsWindowManager;
 import com.android.quickstep.window.RecentsWindowSwipeHandler;
+import com.android.systemui.shared.system.ArkWheelGestureGate;
 import com.android.systemui.shared.system.InputChannelCompat.InputEventReceiver;
 import com.android.systemui.shared.system.InputConsumerController;
 import com.android.systemui.shared.system.InputMonitorCompat;
@@ -194,6 +197,11 @@ public class TouchInteractionHandler extends ContextWrapper {
 
     private final LockedUserState mLockedUserState;
     private final SystemUiProxy mSystemUiProxy;
+    private final ArkWheelGestureGate mWheelGate = new ArkWheelGestureGate();
+
+    public ArkWheelGestureGate getWheelGate() {
+        return mWheelGate;
+    }
 
     private final PostUnlockObject<OverviewCommandHelper> mOverviewCommandHelper;
     private final PostUnlockObject<OverviewComponentObserver> mOverviewComponentObserver;
@@ -449,6 +457,7 @@ public class TouchInteractionHandler extends ContextWrapper {
             mOverviewComponentObserver.get().removeOverviewChangeListener(mOverviewChangeListener);
         }
         disposeEventHandlers("TouchInteractionService onDestroy()");
+        mWheelGate.clear();
         mSystemUiProxy.clearProxy();
 
         mAllAppsActionManager.onDestroy();
@@ -480,6 +489,15 @@ public class TouchInteractionHandler extends ContextWrapper {
             return;
         }
         MotionEvent event = (MotionEvent) ev;
+
+        int rotation = -1;
+        if (event.getActionMasked() == MotionEvent.ACTION_DOWN
+                && event.isFromSource(InputDevice.SOURCE_TOUCHSCREEN)) {
+            Display display = getSystemService(DisplayManager.class).getDisplay(displayId);
+            if (display != null) rotation = display.getRotation();
+        }
+        // Decide ownership before orientation transforms and keep it for the entire stream.
+        if (mWheelGate.onMotionEvent(event, rotation)) return;
 
         TestLogging.recordMotionEvent(
                 TestProtocol.SEQUENCE_TIS, "TouchInteractionService.onInputEvent", event);
