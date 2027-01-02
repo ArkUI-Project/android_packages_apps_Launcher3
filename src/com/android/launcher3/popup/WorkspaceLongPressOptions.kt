@@ -63,6 +63,26 @@ object WorkspaceLongPressOptions {
                 startWallpaperPicker(ac, v)
             }
         )
+        val depthIntent = Intent("org.arkui.settings.DEPTH_WALLPAPER").setPackage("com.android.settings")
+        if (depthIntent.resolveActivity(ctx.packageManager) != null && Utilities.isWallpaperAllowed(ctx)) {
+            add(
+                PopupData(
+                    R.drawable.arkui_ic_edit_effects,
+                    R.string.arkui_depth_wallpaper,
+                    SYSTEM_SHORTCUT,
+                    IGNORE,
+                ) { ac, _, view ->
+                    (ac as? Launcher)?.startActivitySafely(
+                        view,
+                        depthIntent,
+                        WorkspaceItemInfo().also {
+                            it.intent = depthIntent
+                            it.container = Favorites.CONTAINER_SETTINGS
+                        },
+                    )
+                }
+            )
+        }
         if (BuildConfig.WIDGETS_ENABLED && Utilities.isWorkspaceEditAllowed(ctx)) {
             add(
                 PopupData(
