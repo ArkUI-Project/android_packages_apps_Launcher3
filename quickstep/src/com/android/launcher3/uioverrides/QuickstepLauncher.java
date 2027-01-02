@@ -785,6 +785,8 @@ public class QuickstepLauncher extends Launcher implements RecentsViewContainer,
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
+        com.android.launcher3.graphics.FrostedSurfaceDrawable.setBackdropFactory(
+                com.android.quickstep.util.LiveFrostedBackdrop::new);
         super.onCreate(savedInstanceState);
         if (savedInstanceState != null) {
             mPendingSplitSelectInfo = ObjectWrapper.unwrap(

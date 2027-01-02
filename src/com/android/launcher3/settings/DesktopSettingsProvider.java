@@ -19,6 +19,8 @@ import com.android.launcher3.settings.RecentsPreferences.Parameter;
 
 /** Restricted bridge to Launcher's backed-up preferences. */
 public final class DesktopSettingsProvider extends ContentProvider {
+    private static final String ASK_AI = "pref_show_ask_ai";
+
     @Override
     public boolean onCreate() {
         return true;
@@ -39,7 +41,8 @@ public final class DesktopSettingsProvider extends ContentProvider {
                     put(prefs.edit(), key, extras == null ? null : extras.get("value"));
                     break;
                 case "reset_recents_preferences":
-                    SharedPreferences.Editor edit = prefs.edit().remove(RecentsPreferences.STACKED);
+                    SharedPreferences.Editor edit = prefs.edit()
+                            .remove(RecentsPreferences.STACKED).remove(ASK_AI);
                     for (Parameter param : Parameter.values()) edit.remove(param.key);
                     edit.apply();
                     break;
@@ -47,6 +50,7 @@ public final class DesktopSettingsProvider extends ContentProvider {
                     throw new IllegalArgumentException("Unknown desktop setting method");
             }
             Bundle result = new Bundle();
+            result.putBoolean(ASK_AI, prefs.getBoolean(ASK_AI, true));
             result.putBoolean(RecentsPreferences.STACKED,
                     prefs.getBoolean(RecentsPreferences.STACKED, true));
             for (Parameter param : Parameter.values()) {
@@ -59,7 +63,8 @@ public final class DesktopSettingsProvider extends ContentProvider {
     }
 
     private static void put(SharedPreferences.Editor editor, String key, Object value) {
-        if (RecentsPreferences.STACKED.equals(key) && value instanceof Boolean enabled) {
+        if ((RecentsPreferences.STACKED.equals(key) || ASK_AI.equals(key))
+                && value instanceof Boolean enabled) {
             editor.putBoolean(key, enabled).apply();
             return;
         }

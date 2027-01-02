@@ -35,6 +35,7 @@ import com.android.quickstep.inputconsumers.DeviceLockedInputConsumer
 import com.android.quickstep.inputconsumers.LauncherInputConsumer
 import com.android.quickstep.inputconsumers.LauncherWithoutFocusInputConsumer
 import com.android.quickstep.inputconsumers.NavHandleLongPressInputConsumer
+import com.android.quickstep.inputconsumers.AssistantNavInputConsumer
 import com.android.quickstep.inputconsumers.OneHandedModeInputConsumer
 import com.android.quickstep.inputconsumers.OtherActivityInputConsumer
 import com.android.quickstep.inputconsumers.ProgressDelegateInputConsumer
@@ -278,12 +279,16 @@ object InputConsumerUtils {
             }
 
             val navHandle = tac?.navHandle ?: SystemUiProxy.INSTANCE[context]
-            if (
+            val canUseHandle =
                 canStartSystemGesture &&
                     !previousGestureState.isRecentsAnimationRunning &&
-                    navHandle.canNavHandleBeLongPressed() &&
                     !ignoreThreeFingerTrackpadForNavHandleLongPress(gestureState)
-            ) {
+            val arkAiHandle =
+                canUseHandle &&
+                    deviceState.isFullyGesturalNavMode &&
+                    gestureState.displayId == android.view.Display.DEFAULT_DISPLAY &&
+                    AssistantNavInputConsumer.isEnabled(context)
+            if (canUseHandle && (arkAiHandle || navHandle.canNavHandleBeLongPressed())) {
                 reasonString.append(
                     "%s%s%sNot running recents animation, ",
                     NEWLINE_PREFIX,
@@ -293,9 +298,14 @@ object InputConsumerUtils {
                 if (tac != null && tac.navHandle.canNavHandleBeLongPressed()) {
                     reasonString.append("stashed handle is long-pressable, ")
                 }
-                reasonString.append("using NavHandleLongPressInputConsumer")
+                reasonString.append(
+                    if (arkAiHandle) "using AssistantNavInputConsumer"
+                    else "using NavHandleLongPressInputConsumer"
+                )
                 base =
-                    NavHandleLongPressInputConsumer(
+                    if (arkAiHandle) AssistantNavInputConsumer(context, base,
+                        inputMonitorCompat, navHandle, gestureState.displayId)
+                    else NavHandleLongPressInputConsumer(
                         context,
                         base,
                         inputMonitorCompat,

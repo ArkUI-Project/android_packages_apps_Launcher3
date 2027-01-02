@@ -28,6 +28,7 @@ import android.content.Context;
 import android.graphics.Rect;
 import android.util.AttributeSet;
 import android.view.Gravity;
+import android.view.LayoutInflater;
 import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewDebug;
@@ -51,6 +52,7 @@ import com.android.launcher3.util.MultiPropertyFactory.MultiProperty;
 import com.android.launcher3.util.MultiTranslateDelegate;
 import com.android.launcher3.util.MultiValueAlpha;
 import com.android.launcher3.views.ActivityContext;
+import com.android.launcher3.views.AskAiView;
 import com.android.launcher3.widget.PendingAddWidgetInfo;
 
 import java.io.PrintWriter;
@@ -98,6 +100,7 @@ public class Hotseat extends CellLayout implements Insettable {
     private final MultiPropertyFactory mIconsTranslationXFactory;
 
     private final @Nullable View mQsb;
+    private final AskAiView mAskAi;
 
     public Hotseat(Context context) {
         this(context, null);
@@ -112,6 +115,10 @@ public class Hotseat extends CellLayout implements Insettable {
         mQsb = LauncherComponentProvider.get(context).getQsbWidgetFactory().createView(this);
 
         addView(mQsb);
+        mAskAi = (AskAiView) LayoutInflater.from(context).inflate(R.layout.arkui_ask_ai,
+                this, false);
+        addView(mAskAi);
+        mAskAi.setOnPresentationChangedListener(this::updatePageIndicatorVisibility);
         mIconsAlphaChannels = new MultiValueAlpha(getShortcutsAndWidgets(),
                 ALPHA_CHANNEL_CHANNELS_COUNT);
         mIconsAlphaChannels.setUpdateVisibility(true);
@@ -287,11 +294,11 @@ public class Hotseat extends CellLayout implements Insettable {
             }
             lp.gravity = Gravity.BOTTOM;
             lp.width = ViewGroup.LayoutParams.MATCH_PARENT;
-            lp.height = grid.getHotseatProfile().getBarSizePx();
+            lp.height = grid.getHotseatProfile().getBarSizePx() + getAskAiRowHeight(grid);
         }
 
         Rect padding = grid.getHotseatLayoutPadding(getContext());
-        setPadding(padding.left, padding.top, padding.right, padding.bottom);
+        setPadding(padding.left, padding.top + getAskAiRowHeight(grid), padding.right, padding.bottom);
         setLayoutParams(lp);
         InsettableFrameLayout.dispatchInsets(this, insets);
     }
@@ -299,6 +306,20 @@ public class Hotseat extends CellLayout implements Insettable {
     public void setWorkspace(Workspace<?> w) {
         mWorkspace = w;
         setCellLayoutContainer(w);
+        updatePageIndicatorVisibility();
+    }
+
+    private int getAskAiRowHeight(DeviceProfile dp) {
+        return dp.isVerticalBarLayout() ? 0
+                : dp.getWorkspaceProfile().getWorkspacePageIndicatorHeight();
+    }
+
+    private void updatePageIndicatorVisibility() {
+        if (mWorkspace != null && mWorkspace.getPageIndicator() != null) {
+            // A17 places the indicator directly in DragLayer, without an enclosing row.
+            mWorkspace.getPageIndicator().setVisibility(
+                    mAskAi.getVisibility() == VISIBLE ? INVISIBLE : VISIBLE);
+        }
     }
 
     @Override
@@ -334,6 +355,14 @@ public class Hotseat extends CellLayout implements Insettable {
     protected void onMeasure(int widthMeasureSpec, int heightMeasureSpec) {
         super.onMeasure(widthMeasureSpec, heightMeasureSpec);
 
+        if (mAskAi.getVisibility() != GONE) {
+            int width = Math.max(0, getMeasuredWidth() - getPaddingLeft() - getPaddingRight());
+            int height = Math.max(0, getAskAiRowHeight(mActivity.getDeviceProfile())
+                    - getResources().getDimensionPixelSize(R.dimen.arkui_ask_ai_bottom_spacing));
+            mAskAi.measure(makeMeasureSpec(width, MeasureSpec.AT_MOST),
+                    makeMeasureSpec(height, MeasureSpec.EXACTLY));
+        }
+
         if (mQsb == null || mQsb.getVisibility() == View.GONE) {
             return;
         }
@@ -348,6 +377,11 @@ public class Hotseat extends CellLayout implements Insettable {
     @Override
     protected void onLayout(boolean changed, int l, int t, int r, int b) {
         super.onLayout(changed, l, t, r, b);
+
+        if (mAskAi.getVisibility() != GONE) {
+            int left = (r - l - mAskAi.getMeasuredWidth()) / 2;
+            mAskAi.layout(left, 0, left + mAskAi.getMeasuredWidth(), mAskAi.getMeasuredHeight());
+        }
 
         if (mQsb == null || mQsb.getVisibility() == View.GONE) {
             return;
